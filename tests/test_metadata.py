@@ -238,10 +238,10 @@ def test_host_key_confirmation_button_is_created_only_for_pending_host() -> None
     assert "async_add_entities([entity])" in buttons
 
 
-def test_vps_sensor_device_uses_configured_host_as_name() -> None:
+def test_vps_sensors_share_the_integration_device() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    assert 'name=host' in sensor
-    assert 'f"{entry.entry_id}_vps_{host}"' in sensor
+    assert 'identifiers={(DOMAIN, entry.entry_id)}' in sensor
+    assert 'f"{entry.entry_id}_vps_{host}"' not in sensor
 
 
 def test_restart_action_reports_success_or_failure() -> None:
