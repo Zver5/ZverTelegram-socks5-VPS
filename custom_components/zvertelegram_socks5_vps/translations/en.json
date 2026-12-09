@@ -464,6 +464,44 @@
           "socks_failed": "SOCKS5 tunnel startup failed",
           "unknown": "Unknown"
         }
+      },
+      "selected": {
+        "name": "Selected VPS",
+        "state_attributes": {
+          "manual_selection": {
+            "name": "Manual selection"
+          },
+          "selection_mode": {
+            "name": "Selection mode"
+          }
+        },
+        "state": {
+          "auto": "Automatic"
+        }
+      },
+      "switch": {
+        "name": "VPS switching state",
+        "state_attributes": {
+          "target_server": {
+            "name": "Target VPS"
+          },
+          "detail": {
+            "name": "Switch details"
+          },
+          "active_server": {
+            "name": "Actually active VPS"
+          },
+          "tunnel_running": {
+            "name": "Tunnel process running"
+          }
+        },
+        "state": {
+          "idle": "No switch in progress",
+          "checking": "Checking VPS",
+          "connecting": "Connecting",
+          "restoring": "Restoring previous VPS",
+          "error": "Switch failed"
+        }
       }
     },
     "button": {
