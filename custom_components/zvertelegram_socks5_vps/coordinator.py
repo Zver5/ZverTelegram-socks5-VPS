@@ -25,6 +25,7 @@ from .const import (
     CONF_PRIVATE_KEY,
     CONF_SERVERS,
     CONF_SOCKS_HOST,
+    CONF_SOCKS_PORT,
     CONF_SSH_PORT,
     CONF_USERNAME,
     DEFAULT_CHECK_INTERVAL,
@@ -175,8 +176,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.username = str(options[CONF_USERNAME])
         self.private_key = str(Path(options[CONF_PRIVATE_KEY]).expanduser())
         self.socks_host = str(options[CONF_SOCKS_HOST])
-        # Ignore legacy values such as 1080; the local endpoint is fixed.
-        self.socks_port = DEFAULT_SOCKS_PORT
+        # Use the configured local SOCKS5 port; older entries default to 1081.
+        self.socks_port = int(options.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT))
         self.ssh_port = int(options[CONF_SSH_PORT])
         self.check_interval = int(
             options.get(CONF_CHECK_INTERVAL, DEFAULT_CHECK_INTERVAL)
