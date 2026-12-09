@@ -14,7 +14,7 @@ It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If t
 - Switches after two consecutive failed checks; prefers the primary again after five minutes of stable Telegram connectivity.
 - Manual VPS selection or automatic priority mode. The manual preference is persisted across Home Assistant restarts.
 - Separate **selected VPS**, **active VPS**, and **switching state** sensors: checking, connecting, restoring, or error.
-- Stable local SOCKS5 endpoint, fixed at `127.0.0.1:1081` and not configurable in the setup flow.
+- Local SOCKS5 endpoint on `127.0.0.1`; the port is configurable in setup and defaults to `1081`.
 - Sensors for tunnel status, Telegram API, errors, and each VPS. All entities belong to one Home Assistant device.
 - Notification after 10 minutes of continuous Telegram API outage and on recovery.
 - `zvertelegram_socks5_vps_notification` events for automations.
@@ -48,7 +48,7 @@ No `configuration.yaml` changes are required.
 
 - **VPS list:** enter one address per line, in priority order. The first is primary. IPv4, IPv6, and DNS names are supported; do not include a port or username in the address.
 - **SSH:** configure the port separately. Set the private key path inside Home Assistant, for example `/config/ssh/vps_key`. The key must be readable by Home Assistant Core, have file mode `600`, and must not require interactive passphrase entry.
-- **SOCKS5:** always listens on `127.0.0.1:1081`; the port is fixed and cannot be changed in the setup flow. Configure clients with `socks5h://127.0.0.1:1081` where supported. The proxy is bound to loopback and is not exposed to the LAN.
+- **SOCKS5:** listens on `127.0.0.1` using the selected local port (default `1081`). Configure clients with `socks5h://127.0.0.1:<port>` where supported. The proxy is bound to loopback and is not exposed to the LAN.
 
 If the configured local port is already in use, the integration reports an error instead of silently choosing another port.
 
