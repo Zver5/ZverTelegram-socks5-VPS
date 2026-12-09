@@ -74,12 +74,21 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "error": "mdi:alert-circle-outline",
                 "server": "mdi:server",
             }[sensor_type]
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name="HA Telegram SOCKS5 Tunnel",
-            manufacturer="Zver5",
-            model="SSH SOCKS5 failover manager",
-        )
+        if sensor_type == "server" and index is not None:
+            host = coordinator.servers[index]
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, f"{entry.entry_id}_vps_{host}")},
+                name=host,
+                manufacturer="Zver5",
+                model="Telegram SOCKS5 VPS",
+            )
+        else:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, entry.entry_id)},
+                name="ZverTelegram SOCKS5 VPS",
+                manufacturer="Zver5",
+                model="SSH SOCKS5 failover manager",
+            )
 
     @property
     def native_value(self) -> str:
