@@ -1,1 +1,485 @@
-{"config":{"step":{"user":{"title":"SSH-туннель и VPS-серверы","description":"Укажи адреса VPS в порядке приоритета, по одному на строку. Первый сервер — основной. Используй приватный SSH-ключ, доступный Home Assistant. Локальный SOCKS5-порт 1080 зарезервирован и использоваться не может.","data":{"servers":"Адреса VPS (по одному на строку)","username":"Имя пользователя SSH","private_key":"Путь к приватному SSH-ключу","socks_host":"Локальный адрес SOCKS5 (только 127.0.0.1)","socks_port":"Локальный порт SOCKS5 (1080 зарезервирован)","ssh_port":"TCP-порт SSH","check_interval":"Интервал проверки соединения (секунды)"}}},"error":{"no_servers":"Укажи хотя бы один адрес VPS.","duplicate_servers":"Адреса VPS не должны повторяться.","invalid_server_address":"Некорректный адрес. Укажи IPv4/IPv6 или DNS-имя без порта, URL и имени пользователя.","invalid_username":"Имя пользователя SSH содержит недопустимые символы.","key_path_empty":"Укажи путь к приватному SSH-ключу.","key_not_found":"Файл приватного ключа не найден. Проверь путь внутри Home Assistant.","key_not_readable":"Home Assistant не может прочитать файл. Проверь владельца и права на чтение.","key_permissions":"Слишком открытые права приватного ключа. Установи права файла 600.","key_invalid_format":"Файл не распознан как корректный приватный SSH-ключ. Проверь, что выбран именно приватный ключ, а не файл .pub, и что ключ не повреждён.","key_passphrase_required":"SSH-ключ зашифрован парольной фразой. Текущая версия интеграции не поддерживает её ввод при подключении. Создай отдельный ключ без парольной фразы.","key_validation_timeout":"Проверка приватного ключа превысила время ожидания. Проверь файл и повтори попытку.","invalid_socks_host":"Адрес SOCKS5 должен быть 127.0.0.1. Публиковать этот прокси без авторизации в локальную сеть нельзя.","reserved_socks_port":"Порт 1080 зарезервирован для существующего туннеля. Выбери другой порт, обычно 1081."},"abort":{"already_configured":"Эта интеграция уже настроена."}},"options":{"step":{"init":{"title":"Настройки туннеля","description":"После сохранения настроек интеграция перезапустится. Локальный SOCKS5-адрес должен оставаться постоянным, чтобы клиенты Telegram продолжали использовать прежний адрес.","data":{"servers":"Адреса VPS (по одному на строку, в порядке приоритета)","username":"Имя пользователя SSH","private_key":"Путь к приватному SSH-ключу","socks_host":"Локальный адрес SOCKS5 (только 127.0.0.1)","socks_port":"Локальный порт SOCKS5 (1080 зарезервирован)","ssh_port":"TCP-порт SSH","check_interval":"Интервал проверки соединения (секунды)"}}},"error":{"no_servers":"Укажи хотя бы один адрес VPS.","duplicate_servers":"Адреса VPS не должны повторяться.","invalid_server_address":"Некорректный адрес. Укажи IPv4/IPv6 или DNS-имя без порта, URL и имени пользователя.","invalid_username":"Имя пользователя SSH содержит недопустимые символы.","key_path_empty":"Укажи путь к приватному SSH-ключу.","key_not_found":"Файл приватного ключа не найден. Проверь путь внутри Home Assistant.","key_not_readable":"Home Assistant не может прочитать файл. Проверь владельца и права на чтение.","key_permissions":"Слишком открытые права приватного ключа. Установи права файла 600.","key_invalid_format":"Файл не распознан как корректный приватный SSH-ключ. Проверь, что выбран именно приватный ключ, а не файл .pub, и что ключ не повреждён.","key_passphrase_required":"SSH-ключ зашифрован парольной фразой. Текущая версия интеграции не поддерживает её ввод при подключении. Создай отдельный ключ без парольной фразы.","key_validation_timeout":"Проверка приватного ключа превысила время ожидания. Проверь файл и повтори попытку.","invalid_socks_host":"Адрес SOCKS5 должен быть 127.0.0.1. Публиковать этот прокси без авторизации в локальную сеть нельзя.","reserved_socks_port":"Порт 1080 зарезервирован для существующего туннеля. Выбери другой порт, обычно 1081."}},"entity":{"sensor":{"status":{"name":"Состояние туннеля","state_attributes":{"active_server":{"name":"Активный сервер"},"active_label":{"name":"Название активного сервера"},"tunnel_running":{"name":"Процесс SSH-туннеля запущен"},"telegram_available":{"name":"Telegram API доступен"},"socks_endpoint":{"name":"Локальный адрес SOCKS5"},"consecutive_failures":{"name":"Последовательные неудачные проверки"},"failover_count":{"name":"Количество переходов на резервные VPS"},"switch_count":{"name":"Общее количество переключений VPS"},"last_switch":{"name":"Последнее переключение VPS"},"last_error":{"name":"Последняя ошибка"},"last_error_code":{"name":"Код ошибки"},"last_error_suggestion":{"name":"Что проверить"},"last_error_detail":{"name":"Техническая причина ошибки"},"last_check":{"name":"Время последней проверки"},"telegram_probe_duration_ms":{"name":"Время проверки связи с Telegram (мс)"},"check_duration_ms":{"name":"Полное время проверки серверов (мс)"},"manual_server_preference":{"name":"VPS, выбранный вручную"}},"state":{"connected":"Подключён","degraded":"Работает с ошибками","disconnected":"Отключён","starting":"Запускается"}},"active":{"name":"Активный VPS","state_attributes":{"label":{"name":"Название сервера"},"tunnel_running":{"name":"Процесс SSH-туннеля запущен"},"socks_host":{"name":"Адрес привязки SOCKS5"},"socks_port":{"name":"Порт SOCKS5"}},"state":{"none":"Не выбран"}},"telegram":{"name":"Telegram API через туннель","state_attributes":{"active_server":{"name":"Активный сервер"},"last_check":{"name":"Время последней проверки"},"last_error":{"name":"Последняя ошибка"},"last_error_code":{"name":"Код ошибки"},"last_error_suggestion":{"name":"Что проверить"},"last_error_detail":{"name":"Техническая причина ошибки"}},"state":{"available":"Доступен","unavailable":"Недоступен"}},"server":{"name":"{host}","state_attributes":{"host":{"name":"Адрес VPS"},"label":{"name":"Роль сервера"},"priority":{"name":"Приоритет"},"ssh":{"name":"SSH доступен"},"telegram":{"name":"Telegram доступен"},"state":{"name":"Состояние VPS"},"detail":{"name":"Причина и объяснение"},"error_code":{"name":"Код ошибки"},"suggestion":{"name":"Что проверить"},"technical_detail":{"name":"Техническая причина ошибки"},"telegram_probe_duration_ms":{"name":"Длительность проверки Telegram (мс)"},"check_duration_ms":{"name":"Полное время проверки VPS (мс)"},"host_key_update_pending":{"name":"Ожидает подтверждения новый SSH-ключ"},"host_key_fingerprints":{"name":"Неподтверждённые fingerprint SSH-ключей"}},"state":{"telegram_available":"Telegram доступен","telegram_unreachable":"Нет доступа к Telegram","ssh_unreachable":"Нет подключения к SSH","ssh_host_key_changed":"Ключ сервера не совпадает с сохранённым","ssh_host_key_rejected":"SSH-ключ сервера не подтверждён","ssh_known_hosts_not_writable":"Нет доступа к файлу проверки SSH-ключей","ssh_auth_failed":"Ошибка авторизации SSH: пользователь или ключ","ssh_key_missing":"Приватный SSH-ключ не найден","ssh_key_not_readable":"Нет доступа к приватному SSH-ключу","ssh_key_permissions":"Неправильные права приватного SSH-ключа","ssh_key_invalid_format":"Неверный формат приватного SSH-ключа","ssh_key_passphrase_required":"SSH-ключ требует парольную фразу","ssh_agent_unavailable":"SSH-agent недоступен","ssh_dns_failed":"Не удалось определить адрес VPS (DNS)","ssh_invalid_port":"Неверный SSH-порт","ssh_connection_timeout":"Истекло время подключения к VPS","ssh_connection_refused":"VPS отклонил подключение к SSH-порту","ssh_network_unreachable":"Нет сетевого маршрута до VPS","ssh_connection_reset":"SSH-соединение было сброшено","ssh_handshake_failed":"Ошибка согласования SSH-соединения","ssh_forward_failed":"VPS не разрешил перенаправление SOCKS5","ssh_forward_start_timeout":"Не запустился локальный SOCKS5-порт","ssh_process_stopped":"SSH-туннель остановился","ssh_error_unknown":"Неизвестная ошибка SSH","socks_port_in_use":"Локальный SOCKS5-порт уже занят","socks_listener_unavailable":"Локальный SOCKS5-прокси недоступен","socks_auth_failed":"Ошибка согласования SOCKS5","telegram_network_unreachable":"Нет сетевого доступа к Telegram","telegram_host_unreachable":"Не удаётся достичь Telegram API","telegram_connection_refused":"Telegram API отклонил подключение","telegram_tls_certificate_error":"Ошибка проверки TLS-сертификата Telegram","telegram_tls_handshake_failed":"Ошибка TLS-соединения с Telegram","telegram_timeout":"Истекло время ожидания Telegram API","telegram_dns_failed":"Не удалось определить адрес Telegram API (DNS)","telegram_connection_reset":"Соединение с Telegram было сброшено","telegram_invalid_response":"Получен некорректный ответ от Telegram API","telegram_socks_rejected":"SOCKS5 отклонил подключение к Telegram","telegram_probe_failed":"Не удалось проверить доступность Telegram","socks_failed":"Ошибка запуска SOCKS5-туннеля","unknown":"Неизвестно"}},"error":{"name":"Последняя ошибка туннеля","state_attributes":{"error_code":{"name":"Код ошибки"},"what_to_check":{"name":"Что проверить"},"technical_detail":{"name":"Техническая причина"},"active_server":{"name":"Активный сервер"},"last_check":{"name":"Время последней проверки"}},"state":{"none":"Нет ошибок"}},"server_primary":{"name":"Основной VPS — {host}","state_attributes":{"host":{"name":"Адрес VPS"},"label":{"name":"Роль сервера"},"priority":{"name":"Приоритет"},"ssh":{"name":"SSH доступен"},"telegram":{"name":"Telegram доступен"},"state":{"name":"Состояние VPS"},"detail":{"name":"Причина и объяснение"},"error_code":{"name":"Код ошибки"},"suggestion":{"name":"Что проверить"},"technical_detail":{"name":"Техническая причина ошибки"},"telegram_probe_duration_ms":{"name":"Длительность проверки Telegram (мс)"},"check_duration_ms":{"name":"Полное время проверки VPS (мс)"},"host_key_update_pending":{"name":"Ожидает подтверждения новый SSH-ключ"},"host_key_fingerprints":{"name":"Неподтверждённые fingerprint SSH-ключей"}},"state":{"telegram_available":"Telegram доступен","telegram_unreachable":"Нет доступа к Telegram","ssh_unreachable":"Нет подключения к SSH","ssh_host_key_changed":"Ключ сервера не совпадает с сохранённым","ssh_host_key_rejected":"SSH-ключ сервера не подтверждён","ssh_known_hosts_not_writable":"Нет доступа к файлу проверки SSH-ключей","ssh_auth_failed":"Ошибка авторизации SSH: пользователь или ключ","ssh_key_missing":"Приватный SSH-ключ не найден","ssh_key_not_readable":"Нет доступа к приватному SSH-ключу","ssh_key_permissions":"Неправильные права приватного SSH-ключа","ssh_key_invalid_format":"Неверный формат приватного SSH-ключа","ssh_key_passphrase_required":"SSH-ключ требует парольную фразу","ssh_agent_unavailable":"SSH-agent недоступен","ssh_dns_failed":"Не удалось определить адрес VPS (DNS)","ssh_invalid_port":"Неверный SSH-порт","ssh_connection_timeout":"Истекло время подключения к VPS","ssh_connection_refused":"VPS отклонил подключение к SSH-порту","ssh_network_unreachable":"Нет сетевого маршрута до VPS","ssh_connection_reset":"SSH-соединение было сброшено","ssh_handshake_failed":"Ошибка согласования SSH-соединения","ssh_forward_failed":"VPS не разрешил перенаправление SOCKS5","ssh_forward_start_timeout":"Не запустился локальный SOCKS5-порт","ssh_process_stopped":"SSH-туннель остановился","ssh_error_unknown":"Неизвестная ошибка SSH","socks_port_in_use":"Локальный SOCKS5-порт уже занят","socks_listener_unavailable":"Локальный SOCKS5-прокси недоступен","socks_auth_failed":"Ошибка согласования SOCKS5","telegram_network_unreachable":"Нет сетевого доступа к Telegram","telegram_host_unreachable":"Не удаётся достичь Telegram API","telegram_connection_refused":"Telegram API отклонил подключение","telegram_tls_certificate_error":"Ошибка проверки TLS-сертификата Telegram","telegram_tls_handshake_failed":"Ошибка TLS-соединения с Telegram","telegram_timeout":"Истекло время ожидания Telegram API","telegram_dns_failed":"Не удалось определить адрес Telegram API (DNS)","telegram_connection_reset":"Соединение с Telegram было сброшено","telegram_invalid_response":"Получен некорректный ответ от Telegram API","telegram_socks_rejected":"SOCKS5 отклонил подключение к Telegram","telegram_probe_failed":"Не удалось проверить доступность Telegram","socks_failed":"Ошибка запуска SOCKS5-туннеля","unknown":"Неизвестно"}},"server_backup":{"name":"Резервный VPS №{number} — {host}","state_attributes":{"host":{"name":"Адрес VPS"},"label":{"name":"Роль сервера"},"priority":{"name":"Приоритет"},"ssh":{"name":"SSH доступен"},"telegram":{"name":"Telegram доступен"},"state":{"name":"Состояние VPS"},"detail":{"name":"Причина и объяснение"},"error_code":{"name":"Код ошибки"},"suggestion":{"name":"Что проверить"},"technical_detail":{"name":"Техническая причина ошибки"},"telegram_probe_duration_ms":{"name":"Длительность проверки Telegram (мс)"},"check_duration_ms":{"name":"Полное время проверки VPS (мс)"},"host_key_update_pending":{"name":"Ожидает подтверждения новый SSH-ключ"},"host_key_fingerprints":{"name":"Неподтверждённые fingerprint SSH-ключей"}},"state":{"telegram_available":"Telegram доступен","telegram_unreachable":"Нет доступа к Telegram","ssh_unreachable":"Нет подключения к SSH","ssh_host_key_changed":"Ключ сервера не совпадает с сохранённым","ssh_host_key_rejected":"SSH-ключ сервера не подтверждён","ssh_known_hosts_not_writable":"Нет доступа к файлу проверки SSH-ключей","ssh_auth_failed":"Ошибка авторизации SSH: пользователь или ключ","ssh_key_missing":"Приватный SSH-ключ не найден","ssh_key_not_readable":"Нет доступа к приватному SSH-ключу","ssh_key_permissions":"Неправильные права приватного SSH-ключа","ssh_key_invalid_format":"Неверный формат приватного SSH-ключа","ssh_key_passphrase_required":"SSH-ключ требует парольную фразу","ssh_agent_unavailable":"SSH-agent недоступен","ssh_dns_failed":"Не удалось определить адрес VPS (DNS)","ssh_invalid_port":"Неверный SSH-порт","ssh_connection_timeout":"Истекло время подключения к VPS","ssh_connection_refused":"VPS отклонил подключение к SSH-порту","ssh_network_unreachable":"Нет сетевого маршрута до VPS","ssh_connection_reset":"SSH-соединение было сброшено","ssh_handshake_failed":"Ошибка согласования SSH-соединения","ssh_forward_failed":"VPS не разрешил перенаправление SOCKS5","ssh_forward_start_timeout":"Не запустился локальный SOCKS5-порт","ssh_process_stopped":"SSH-туннель остановился","ssh_error_unknown":"Неизвестная ошибка SSH","socks_port_in_use":"Локальный SOCKS5-порт уже занят","socks_listener_unavailable":"Локальный SOCKS5-прокси недоступен","socks_auth_failed":"Ошибка согласования SOCKS5","telegram_network_unreachable":"Нет сетевого доступа к Telegram","telegram_host_unreachable":"Не удаётся достичь Telegram API","telegram_connection_refused":"Telegram API отклонил подключение","telegram_tls_certificate_error":"Ошибка проверки TLS-сертификата Telegram","telegram_tls_handshake_failed":"Ошибка TLS-соединения с Telegram","telegram_timeout":"Истекло время ожидания Telegram API","telegram_dns_failed":"Не удалось определить адрес Telegram API (DNS)","telegram_connection_reset":"Соединение с Telegram было сброшено","telegram_invalid_response":"Получен некорректный ответ от Telegram API","telegram_socks_rejected":"SOCKS5 отклонил подключение к Telegram","telegram_probe_failed":"Не удалось проверить доступность Telegram","socks_failed":"Ошибка запуска SOCKS5-туннеля","unknown":"Неизвестно"}}},"button":{"restart_tunnel":{"name":"Перезапустить только SOCKS5-туннель"},"confirm_host_key":{"name":"Подтвердить проверенный SSH-ключ: {host}"}},"select":{"vps_selection":{"name":"Выбор VPS"}}}}
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Настройка ZverTelegram SOCKS5 VPS",
+        "description": "Укажи адреса VPS в порядке приоритета, по одному на строку. Первый сервер — основной. Используй приватный SSH-ключ, доступный Home Assistant. Локальный SOCKS5-порт 1080 зарезервирован и использоваться не может.",
+        "data": {
+          "servers": "Адреса VPS (по одному на строку)",
+          "username": "Имя пользователя SSH",
+          "private_key": "Путь к приватному SSH-ключу",
+          "socks_host": "Локальный адрес SOCKS5 (только 127.0.0.1)",
+          "socks_port": "Локальный порт SOCKS5 (1080 зарезервирован)",
+          "ssh_port": "TCP-порт SSH",
+          "check_interval": "Интервал проверки соединения (секунды)"
+        }
+      }
+    },
+    "error": {
+      "no_servers": "Укажи хотя бы один адрес VPS.",
+      "duplicate_servers": "Адреса VPS не должны повторяться.",
+      "invalid_server_address": "Некорректный адрес. Укажи IPv4/IPv6 или DNS-имя без порта, URL и имени пользователя.",
+      "invalid_username": "Имя пользователя SSH содержит недопустимые символы.",
+      "key_path_empty": "Укажи путь к приватному SSH-ключу.",
+      "key_not_found": "Файл приватного ключа не найден. Проверь путь внутри Home Assistant.",
+      "key_not_readable": "Home Assistant не может прочитать файл. Проверь владельца и права на чтение.",
+      "key_permissions": "Слишком открытые права приватного ключа. Установи права файла 600.",
+      "key_invalid_format": "Файл не распознан как корректный приватный SSH-ключ. Проверь, что выбран именно приватный ключ, а не файл .pub, и что ключ не повреждён.",
+      "key_passphrase_required": "SSH-ключ зашифрован парольной фразой. Текущая версия интеграции не поддерживает её ввод при подключении. Создай отдельный ключ без парольной фразы.",
+      "key_validation_timeout": "Проверка приватного ключа превысила время ожидания. Проверь файл и повтори попытку.",
+      "invalid_socks_host": "Адрес SOCKS5 должен быть 127.0.0.1. Публиковать этот прокси без авторизации в локальную сеть нельзя.",
+      "reserved_socks_port": "Порт 1080 зарезервирован для существующего туннеля. Выбери другой порт, обычно 1081."
+    },
+    "abort": {
+      "already_configured": "Эта интеграция уже настроена."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Настройки туннеля",
+        "description": "После сохранения настроек интеграция перезапустится. Локальный SOCKS5-адрес должен оставаться постоянным, чтобы клиенты Telegram продолжали использовать прежний адрес.",
+        "data": {
+          "servers": "Адреса VPS (по одному на строку, в порядке приоритета)",
+          "username": "Имя пользователя SSH",
+          "private_key": "Путь к приватному SSH-ключу",
+          "socks_host": "Локальный адрес SOCKS5 (только 127.0.0.1)",
+          "socks_port": "Локальный порт SOCKS5 (1080 зарезервирован)",
+          "ssh_port": "TCP-порт SSH",
+          "check_interval": "Интервал проверки соединения (секунды)"
+        }
+      }
+    },
+    "error": {
+      "no_servers": "Укажи хотя бы один адрес VPS.",
+      "duplicate_servers": "Адреса VPS не должны повторяться.",
+      "invalid_server_address": "Некорректный адрес. Укажи IPv4/IPv6 или DNS-имя без порта, URL и имени пользователя.",
+      "invalid_username": "Имя пользователя SSH содержит недопустимые символы.",
+      "key_path_empty": "Укажи путь к приватному SSH-ключу.",
+      "key_not_found": "Файл приватного ключа не найден. Проверь путь внутри Home Assistant.",
+      "key_not_readable": "Home Assistant не может прочитать файл. Проверь владельца и права на чтение.",
+      "key_permissions": "Слишком открытые права приватного ключа. Установи права файла 600.",
+      "key_invalid_format": "Файл не распознан как корректный приватный SSH-ключ. Проверь, что выбран именно приватный ключ, а не файл .pub, и что ключ не повреждён.",
+      "key_passphrase_required": "SSH-ключ зашифрован парольной фразой. Текущая версия интеграции не поддерживает её ввод при подключении. Создай отдельный ключ без парольной фразы.",
+      "key_validation_timeout": "Проверка приватного ключа превысила время ожидания. Проверь файл и повтори попытку.",
+      "invalid_socks_host": "Адрес SOCKS5 должен быть 127.0.0.1. Публиковать этот прокси без авторизации в локальную сеть нельзя.",
+      "reserved_socks_port": "Порт 1080 зарезервирован для существующего туннеля. Выбери другой порт, обычно 1081."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Состояние туннеля",
+        "state_attributes": {
+          "active_server": {
+            "name": "Активный сервер"
+          },
+          "active_label": {
+            "name": "Название активного сервера"
+          },
+          "tunnel_running": {
+            "name": "Процесс SSH-туннеля запущен"
+          },
+          "telegram_available": {
+            "name": "Telegram API доступен"
+          },
+          "socks_endpoint": {
+            "name": "Локальный адрес SOCKS5"
+          },
+          "consecutive_failures": {
+            "name": "Последовательные неудачные проверки"
+          },
+          "failover_count": {
+            "name": "Количество переходов на резервные VPS"
+          },
+          "switch_count": {
+            "name": "Общее количество переключений VPS"
+          },
+          "last_switch": {
+            "name": "Последнее переключение VPS"
+          },
+          "last_error": {
+            "name": "Последняя ошибка"
+          },
+          "last_error_code": {
+            "name": "Код ошибки"
+          },
+          "last_error_suggestion": {
+            "name": "Что проверить"
+          },
+          "last_error_detail": {
+            "name": "Техническая причина ошибки"
+          },
+          "last_check": {
+            "name": "Время последней проверки"
+          },
+          "telegram_probe_duration_ms": {
+            "name": "Время проверки связи с Telegram (мс)"
+          },
+          "check_duration_ms": {
+            "name": "Полное время проверки серверов (мс)"
+          },
+          "manual_server_preference": {
+            "name": "VPS, выбранный вручную"
+          }
+        },
+        "state": {
+          "connected": "Подключён",
+          "degraded": "Работает с ошибками",
+          "disconnected": "Отключён",
+          "starting": "Запускается"
+        }
+      },
+      "active": {
+        "name": "Активный VPS",
+        "state_attributes": {
+          "label": {
+            "name": "Название сервера"
+          },
+          "tunnel_running": {
+            "name": "Процесс SSH-туннеля запущен"
+          },
+          "socks_host": {
+            "name": "Адрес привязки SOCKS5"
+          },
+          "socks_port": {
+            "name": "Порт SOCKS5"
+          }
+        },
+        "state": {
+          "none": "Не выбран"
+        }
+      },
+      "telegram": {
+        "name": "Telegram API через туннель",
+        "state_attributes": {
+          "active_server": {
+            "name": "Активный сервер"
+          },
+          "last_check": {
+            "name": "Время последней проверки"
+          },
+          "last_error": {
+            "name": "Последняя ошибка"
+          },
+          "last_error_code": {
+            "name": "Код ошибки"
+          },
+          "last_error_suggestion": {
+            "name": "Что проверить"
+          },
+          "last_error_detail": {
+            "name": "Техническая причина ошибки"
+          }
+        },
+        "state": {
+          "available": "Доступен",
+          "unavailable": "Недоступен"
+        }
+      },
+      "server": {
+        "name": "{host}",
+        "state_attributes": {
+          "host": {
+            "name": "Адрес VPS"
+          },
+          "label": {
+            "name": "Роль сервера"
+          },
+          "priority": {
+            "name": "Приоритет"
+          },
+          "ssh": {
+            "name": "SSH доступен"
+          },
+          "telegram": {
+            "name": "Telegram доступен"
+          },
+          "state": {
+            "name": "Состояние VPS"
+          },
+          "detail": {
+            "name": "Причина и объяснение"
+          },
+          "error_code": {
+            "name": "Код ошибки"
+          },
+          "suggestion": {
+            "name": "Что проверить"
+          },
+          "technical_detail": {
+            "name": "Техническая причина ошибки"
+          },
+          "telegram_probe_duration_ms": {
+            "name": "Длительность проверки Telegram (мс)"
+          },
+          "check_duration_ms": {
+            "name": "Полное время проверки VPS (мс)"
+          },
+          "host_key_update_pending": {
+            "name": "Ожидает подтверждения новый SSH-ключ"
+          },
+          "host_key_fingerprints": {
+            "name": "Неподтверждённые fingerprint SSH-ключей"
+          }
+        },
+        "state": {
+          "telegram_available": "Telegram доступен",
+          "telegram_unreachable": "Нет доступа к Telegram",
+          "ssh_unreachable": "Нет подключения к SSH",
+          "ssh_host_key_changed": "Ключ сервера не совпадает с сохранённым",
+          "ssh_host_key_rejected": "SSH-ключ сервера не подтверждён",
+          "ssh_known_hosts_not_writable": "Нет доступа к файлу проверки SSH-ключей",
+          "ssh_auth_failed": "Ошибка авторизации SSH: пользователь или ключ",
+          "ssh_key_missing": "Приватный SSH-ключ не найден",
+          "ssh_key_not_readable": "Нет доступа к приватному SSH-ключу",
+          "ssh_key_permissions": "Неправильные права приватного SSH-ключа",
+          "ssh_key_invalid_format": "Неверный формат приватного SSH-ключа",
+          "ssh_key_passphrase_required": "SSH-ключ требует парольную фразу",
+          "ssh_agent_unavailable": "SSH-agent недоступен",
+          "ssh_dns_failed": "Не удалось определить адрес VPS (DNS)",
+          "ssh_invalid_port": "Неверный SSH-порт",
+          "ssh_connection_timeout": "Истекло время подключения к VPS",
+          "ssh_connection_refused": "VPS отклонил подключение к SSH-порту",
+          "ssh_network_unreachable": "Нет сетевого маршрута до VPS",
+          "ssh_connection_reset": "SSH-соединение было сброшено",
+          "ssh_handshake_failed": "Ошибка согласования SSH-соединения",
+          "ssh_forward_failed": "VPS не разрешил перенаправление SOCKS5",
+          "ssh_forward_start_timeout": "Не запустился локальный SOCKS5-порт",
+          "ssh_process_stopped": "SSH-туннель остановился",
+          "ssh_error_unknown": "Неизвестная ошибка SSH",
+          "socks_port_in_use": "Локальный SOCKS5-порт уже занят",
+          "socks_listener_unavailable": "Локальный SOCKS5-прокси недоступен",
+          "socks_auth_failed": "Ошибка согласования SOCKS5",
+          "telegram_network_unreachable": "Нет сетевого доступа к Telegram",
+          "telegram_host_unreachable": "Не удаётся достичь Telegram API",
+          "telegram_connection_refused": "Telegram API отклонил подключение",
+          "telegram_tls_certificate_error": "Ошибка проверки TLS-сертификата Telegram",
+          "telegram_tls_handshake_failed": "Ошибка TLS-соединения с Telegram",
+          "telegram_timeout": "Истекло время ожидания Telegram API",
+          "telegram_dns_failed": "Не удалось определить адрес Telegram API (DNS)",
+          "telegram_connection_reset": "Соединение с Telegram было сброшено",
+          "telegram_invalid_response": "Получен некорректный ответ от Telegram API",
+          "telegram_socks_rejected": "SOCKS5 отклонил подключение к Telegram",
+          "telegram_probe_failed": "Не удалось проверить доступность Telegram",
+          "socks_failed": "Ошибка запуска SOCKS5-туннеля",
+          "unknown": "Неизвестно"
+        }
+      },
+      "error": {
+        "name": "Последняя ошибка туннеля",
+        "state_attributes": {
+          "error_code": {
+            "name": "Код ошибки"
+          },
+          "what_to_check": {
+            "name": "Что проверить"
+          },
+          "technical_detail": {
+            "name": "Техническая причина"
+          },
+          "active_server": {
+            "name": "Активный сервер"
+          },
+          "last_check": {
+            "name": "Время последней проверки"
+          }
+        },
+        "state": {
+          "none": "Нет ошибок"
+        }
+      },
+      "server_primary": {
+        "name": "{host}",
+        "state_attributes": {
+          "host": {
+            "name": "Адрес VPS"
+          },
+          "label": {
+            "name": "Роль сервера"
+          },
+          "priority": {
+            "name": "Приоритет"
+          },
+          "ssh": {
+            "name": "SSH доступен"
+          },
+          "telegram": {
+            "name": "Telegram доступен"
+          },
+          "state": {
+            "name": "Состояние VPS"
+          },
+          "detail": {
+            "name": "Причина и объяснение"
+          },
+          "error_code": {
+            "name": "Код ошибки"
+          },
+          "suggestion": {
+            "name": "Что проверить"
+          },
+          "technical_detail": {
+            "name": "Техническая причина ошибки"
+          },
+          "telegram_probe_duration_ms": {
+            "name": "Длительность проверки Telegram (мс)"
+          },
+          "check_duration_ms": {
+            "name": "Полное время проверки VPS (мс)"
+          },
+          "host_key_update_pending": {
+            "name": "Ожидает подтверждения новый SSH-ключ"
+          },
+          "host_key_fingerprints": {
+            "name": "Неподтверждённые fingerprint SSH-ключей"
+          }
+        },
+        "state": {
+          "telegram_available": "Telegram доступен",
+          "telegram_unreachable": "Нет доступа к Telegram",
+          "ssh_unreachable": "Нет подключения к SSH",
+          "ssh_host_key_changed": "Ключ сервера не совпадает с сохранённым",
+          "ssh_host_key_rejected": "SSH-ключ сервера не подтверждён",
+          "ssh_known_hosts_not_writable": "Нет доступа к файлу проверки SSH-ключей",
+          "ssh_auth_failed": "Ошибка авторизации SSH: пользователь или ключ",
+          "ssh_key_missing": "Приватный SSH-ключ не найден",
+          "ssh_key_not_readable": "Нет доступа к приватному SSH-ключу",
+          "ssh_key_permissions": "Неправильные права приватного SSH-ключа",
+          "ssh_key_invalid_format": "Неверный формат приватного SSH-ключа",
+          "ssh_key_passphrase_required": "SSH-ключ требует парольную фразу",
+          "ssh_agent_unavailable": "SSH-agent недоступен",
+          "ssh_dns_failed": "Не удалось определить адрес VPS (DNS)",
+          "ssh_invalid_port": "Неверный SSH-порт",
+          "ssh_connection_timeout": "Истекло время подключения к VPS",
+          "ssh_connection_refused": "VPS отклонил подключение к SSH-порту",
+          "ssh_network_unreachable": "Нет сетевого маршрута до VPS",
+          "ssh_connection_reset": "SSH-соединение было сброшено",
+          "ssh_handshake_failed": "Ошибка согласования SSH-соединения",
+          "ssh_forward_failed": "VPS не разрешил перенаправление SOCKS5",
+          "ssh_forward_start_timeout": "Не запустился локальный SOCKS5-порт",
+          "ssh_process_stopped": "SSH-туннель остановился",
+          "ssh_error_unknown": "Неизвестная ошибка SSH",
+          "socks_port_in_use": "Локальный SOCKS5-порт уже занят",
+          "socks_listener_unavailable": "Локальный SOCKS5-прокси недоступен",
+          "socks_auth_failed": "Ошибка согласования SOCKS5",
+          "telegram_network_unreachable": "Нет сетевого доступа к Telegram",
+          "telegram_host_unreachable": "Не удаётся достичь Telegram API",
+          "telegram_connection_refused": "Telegram API отклонил подключение",
+          "telegram_tls_certificate_error": "Ошибка проверки TLS-сертификата Telegram",
+          "telegram_tls_handshake_failed": "Ошибка TLS-соединения с Telegram",
+          "telegram_timeout": "Истекло время ожидания Telegram API",
+          "telegram_dns_failed": "Не удалось определить адрес Telegram API (DNS)",
+          "telegram_connection_reset": "Соединение с Telegram было сброшено",
+          "telegram_invalid_response": "Получен некорректный ответ от Telegram API",
+          "telegram_socks_rejected": "SOCKS5 отклонил подключение к Telegram",
+          "telegram_probe_failed": "Не удалось проверить доступность Telegram",
+          "socks_failed": "Ошибка запуска SOCKS5-туннеля",
+          "unknown": "Неизвестно"
+        }
+      },
+      "server_backup": {
+        "name": "{host}",
+        "state_attributes": {
+          "host": {
+            "name": "Адрес VPS"
+          },
+          "label": {
+            "name": "Роль сервера"
+          },
+          "priority": {
+            "name": "Приоритет"
+          },
+          "ssh": {
+            "name": "SSH доступен"
+          },
+          "telegram": {
+            "name": "Telegram доступен"
+          },
+          "state": {
+            "name": "Состояние VPS"
+          },
+          "detail": {
+            "name": "Причина и объяснение"
+          },
+          "error_code": {
+            "name": "Код ошибки"
+          },
+          "suggestion": {
+            "name": "Что проверить"
+          },
+          "technical_detail": {
+            "name": "Техническая причина ошибки"
+          },
+          "telegram_probe_duration_ms": {
+            "name": "Длительность проверки Telegram (мс)"
+          },
+          "check_duration_ms": {
+            "name": "Полное время проверки VPS (мс)"
+          },
+          "host_key_update_pending": {
+            "name": "Ожидает подтверждения новый SSH-ключ"
+          },
+          "host_key_fingerprints": {
+            "name": "Неподтверждённые fingerprint SSH-ключей"
+          }
+        },
+        "state": {
+          "telegram_available": "Telegram доступен",
+          "telegram_unreachable": "Нет доступа к Telegram",
+          "ssh_unreachable": "Нет подключения к SSH",
+          "ssh_host_key_changed": "Ключ сервера не совпадает с сохранённым",
+          "ssh_host_key_rejected": "SSH-ключ сервера не подтверждён",
+          "ssh_known_hosts_not_writable": "Нет доступа к файлу проверки SSH-ключей",
+          "ssh_auth_failed": "Ошибка авторизации SSH: пользователь или ключ",
+          "ssh_key_missing": "Приватный SSH-ключ не найден",
+          "ssh_key_not_readable": "Нет доступа к приватному SSH-ключу",
+          "ssh_key_permissions": "Неправильные права приватного SSH-ключа",
+          "ssh_key_invalid_format": "Неверный формат приватного SSH-ключа",
+          "ssh_key_passphrase_required": "SSH-ключ требует парольную фразу",
+          "ssh_agent_unavailable": "SSH-agent недоступен",
+          "ssh_dns_failed": "Не удалось определить адрес VPS (DNS)",
+          "ssh_invalid_port": "Неверный SSH-порт",
+          "ssh_connection_timeout": "Истекло время подключения к VPS",
+          "ssh_connection_refused": "VPS отклонил подключение к SSH-порту",
+          "ssh_network_unreachable": "Нет сетевого маршрута до VPS",
+          "ssh_connection_reset": "SSH-соединение было сброшено",
+          "ssh_handshake_failed": "Ошибка согласования SSH-соединения",
+          "ssh_forward_failed": "VPS не разрешил перенаправление SOCKS5",
+          "ssh_forward_start_timeout": "Не запустился локальный SOCKS5-порт",
+          "ssh_process_stopped": "SSH-туннель остановился",
+          "ssh_error_unknown": "Неизвестная ошибка SSH",
+          "socks_port_in_use": "Локальный SOCKS5-порт уже занят",
+          "socks_listener_unavailable": "Локальный SOCKS5-прокси недоступен",
+          "socks_auth_failed": "Ошибка согласования SOCKS5",
+          "telegram_network_unreachable": "Нет сетевого доступа к Telegram",
+          "telegram_host_unreachable": "Не удаётся достичь Telegram API",
+          "telegram_connection_refused": "Telegram API отклонил подключение",
+          "telegram_tls_certificate_error": "Ошибка проверки TLS-сертификата Telegram",
+          "telegram_tls_handshake_failed": "Ошибка TLS-соединения с Telegram",
+          "telegram_timeout": "Истекло время ожидания Telegram API",
+          "telegram_dns_failed": "Не удалось определить адрес Telegram API (DNS)",
+          "telegram_connection_reset": "Соединение с Telegram было сброшено",
+          "telegram_invalid_response": "Получен некорректный ответ от Telegram API",
+          "telegram_socks_rejected": "SOCKS5 отклонил подключение к Telegram",
+          "telegram_probe_failed": "Не удалось проверить доступность Telegram",
+          "socks_failed": "Ошибка запуска SOCKS5-туннеля",
+          "unknown": "Неизвестно"
+        }
+      }
+    },
+    "button": {
+      "restart_tunnel": {
+        "name": "Перезапустить только SOCKS5-туннель"
+      },
+      "confirm_host_key": {
+        "name": "Подтвердить проверенный SSH-ключ: {host}"
+      }
+    },
+    "select": {
+      "vps_selection": {
+        "name": "Выбор VPS"
+      }
+    }
+  }
+}
