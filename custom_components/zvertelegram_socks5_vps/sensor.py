@@ -83,7 +83,7 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             # This keeps the server diagnostics identifiable in Home Assistant.
             host = coordinator.servers[index]
             self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, entry.entry_id, host)},
+                identifiers={(DOMAIN, f"{entry.entry_id}_vps_{host}")},
                 name=host,
                 manufacturer="Zver5",
                 model="VPS health monitor",
