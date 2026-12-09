@@ -110,9 +110,6 @@ async def _validate_input(
     else:
         updated[CONF_SOCKS_HOST] = socks_host
 
-    if int(user_input.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT)) == 1080:
-        errors[CONF_SOCKS_PORT] = "reserved_socks_port"
-
     raw_key = str(user_input.get(CONF_PRIVATE_KEY, "")).strip()
     normalized_key = str(Path(raw_key).expanduser()) if raw_key else raw_key
     key_error = await hass.async_add_executor_job(
