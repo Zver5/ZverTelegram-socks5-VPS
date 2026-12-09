@@ -8,7 +8,6 @@
           "username": "Имя пользователя SSH",
           "private_key": "Путь к приватному SSH-ключу",
           "socks_host": "Локальный адрес SOCKS5 (только 127.0.0.1)",
-          "socks_port": "Локальный порт SOCKS5",
           "ssh_port": "TCP-порт SSH",
           "check_interval": "Интервал проверки соединения (секунды)"
         }
@@ -41,7 +40,6 @@
           "username": "Имя пользователя SSH",
           "private_key": "Путь к приватному SSH-ключу",
           "socks_host": "Локальный адрес SOCKS5 (только 127.0.0.1)",
-          "socks_port": "Локальный порт SOCKS5",
           "ssh_port": "TCP-порт SSH",
           "check_interval": "Интервал проверки соединения (секунды)"
         }

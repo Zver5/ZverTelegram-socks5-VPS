@@ -8,7 +8,6 @@
           "username": "SSH username",
           "private_key": "Private SSH key file path",
           "socks_host": "Local SOCKS5 bind address (127.0.0.1 only)",
-          "socks_port": "Local SOCKS5 port",
           "ssh_port": "SSH TCP port",
           "check_interval": "Health check interval (seconds)"
         }
@@ -41,7 +40,6 @@
           "username": "SSH username",
           "private_key": "Private SSH key file path",
           "socks_host": "Local SOCKS5 bind address (127.0.0.1 only)",
-          "socks_port": "Local SOCKS5 port",
           "ssh_port": "SSH TCP port",
           "check_interval": "Health check interval (seconds)"
         }
