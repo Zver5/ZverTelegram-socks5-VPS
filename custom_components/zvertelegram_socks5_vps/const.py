@@ -13,7 +13,7 @@ CONF_MANUAL_SERVER = "manual_server"
 
 DEFAULT_SERVERS = ""
 DEFAULT_USERNAME = "root"
-DEFAULT_PRIVATE_KEY = ""
+DEFAULT_PRIVATE_KEY = "/config/ssh/vps_key"
 DEFAULT_SOCKS_HOST = "127.0.0.1"
 # Port 1080 is intentionally reserved for the user's existing tunnel.
 DEFAULT_SOCKS_PORT = 1081
