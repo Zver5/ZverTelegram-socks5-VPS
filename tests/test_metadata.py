@@ -40,7 +40,7 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert manifest["name"] == hacs["name"]
-    assert manifest["version"] == "0.4.7"
+    assert manifest["version"] == "0.4.8"
     assert manifest["issue_tracker"].endswith("/issues")
 
 
@@ -51,8 +51,10 @@ def test_dedicated_error_sensor_is_present_in_both_languages() -> None:
     russian = json.loads(
         (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
     )
-    assert english["entity"]["sensor"]["error"]["name"] == "Last tunnel error"
-    assert russian["entity"]["sensor"]["error"]["name"] == "Последняя ошибка туннеля"
+    assert english["entity"]["sensor"]["error"]["name"] == "Connection problem"
+    assert russian["entity"]["sensor"]["error"]["name"] == "Проблема подключений"
+    assert english["entity"]["sensor"]["switch"]["name"] == "VPS switching"
+    assert russian["entity"]["sensor"]["switch"]["name"] == "Переключение VPS"
 
 
 def test_socks_port_defaults_to_1081_and_is_configurable() -> None:
@@ -107,8 +109,8 @@ def test_telegram_availability_is_only_exposed_as_localised_sensor() -> None:
     )
     assert '"telegram_available": data.get("telegram_available"' not in sensor
     assert 'TunnelManagerSensor(coordinator, entry, "telegram")' in sensor
-    assert english["entity"]["sensor"]["telegram"]["name"] == "Telegram API availability via tunnel"
-    assert russian["entity"]["sensor"]["telegram"]["name"] == "Доступность Telegram API через туннель"
+    assert english["entity"]["sensor"]["telegram"]["name"] == "Telegram API tunnel"
+    assert russian["entity"]["sensor"]["telegram"]["name"] == "Туннель Telegram API"
     assert "telegram_available" not in english["entity"]["sensor"]["status"]["state_attributes"]
     assert "telegram_available" not in russian["entity"]["sensor"]["status"]["state_attributes"]
 
@@ -249,8 +251,8 @@ def test_vps_labels_and_controls_are_localised_with_dynamic_hosts() -> None:
     assert russian["entity"]["sensor"]["server_primary"]["name"] == "{host}"
     assert english["entity"]["sensor"]["server_backup"]["name"] == "{host}"
     assert russian["entity"]["sensor"]["server_backup"]["name"] == "{host}"
-    assert english["entity"]["button"]["restart_tunnel"]["name"] == "Restart only the SOCKS5 tunnel"
-    assert russian["entity"]["button"]["restart_tunnel"]["name"] == "Перезапустить только SOCKS5-туннель"
+    assert english["entity"]["button"]["restart_tunnel"]["name"] == "Restart the SOCKS5 tunnel"
+    assert russian["entity"]["button"]["restart_tunnel"]["name"] == "Перезапустить SOCKS5-туннель"
     assert "confirm_host_key" in english["entity"]["button"]
     assert "confirm_host_key" in russian["entity"]["button"]
     assert english["entity"]["select"]["vps_selection"]["name"] == "VPS selection"
