@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+- Persist the manual VPS selector preference and keep the selected option visible even when that VPS is temporarily unreachable.
+- Create SSH host-key confirmation buttons dynamically only while a changed key is pending; remove them after confirmation.
+- Report managed SOCKS5 restart success or failure through a persistent Home Assistant notification and button attributes.
+- Place each per-VPS health sensor on a separate Home Assistant device named with the configured VPS address; use the address as the visible sensor name.
+- Rename the integration display name to ZverTelegram SOCKS5 VPS while preserving the existing integration domain and entity identifiers.
+- Keep the SOCKS5 endpoint fixed; automatic VPS failover never changes the configured local port.
+
 ## 0.4.0
 
 - Add a single VPS selector with automatic mode and all configured servers; remove redundant per-server switch buttons and the separate return-to-primary control.

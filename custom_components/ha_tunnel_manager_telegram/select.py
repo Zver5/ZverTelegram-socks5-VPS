@@ -39,7 +39,7 @@ class VpsSelection(CoordinatorEntity[TunnelManagerCoordinator], SelectEntity):
         self._attr_unique_id = f"{entry.entry_id}_select_vps_selection"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
-            name="HA Telegram SOCKS5 Tunnel",
+            name="ZverTelegram SOCKS5 VPS",
             manufacturer="Zver5",
             model="SSH SOCKS5 failover manager",
         )
@@ -52,8 +52,7 @@ class VpsSelection(CoordinatorEntity[TunnelManagerCoordinator], SelectEntity):
     @property
     def current_option(self) -> str:
         """Show the manually preferred server, or automatic mode."""
-        data = self.coordinator.data or {}
-        preferred = data.get("manual_server_preference")
+        preferred = self.coordinator.manual_server
         return preferred if preferred in self.coordinator.servers else AUTO_OPTION
 
     async def async_select_option(self, option: str) -> None:

@@ -9,6 +9,7 @@ CONF_SOCKS_HOST = "socks_host"
 CONF_SOCKS_PORT = "socks_port"
 CONF_SSH_PORT = "ssh_port"
 CONF_CHECK_INTERVAL = "check_interval"
+CONF_MANUAL_SERVER = "manual_server"
 
 DEFAULT_SERVERS = ""
 DEFAULT_USERNAME = "root"

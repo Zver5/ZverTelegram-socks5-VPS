@@ -16,10 +16,12 @@ from typing import Any
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
     CONF_CHECK_INTERVAL,
+    CONF_MANUAL_SERVER,
     CONF_PRIVATE_KEY,
     CONF_SERVERS,
     CONF_SOCKS_HOST,
@@ -181,7 +183,13 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.known_hosts = hass.config.path(KNOWN_HOSTS_FILE)
 
         self._active_host: str | None = None
-        self._manual_server: str | None = None
+        stored_manual = options.get(CONF_MANUAL_SERVER)
+        self._manual_server: str | None = (
+            stored_manual if stored_manual in self.servers else None
+        )
+        self._preferences_store = Store(
+            hass, 1, f"{DOMAIN}_{entry.entry_id}_preferences"
+        )
         self._active_process: asyncio.subprocess.Process | None = None
         self._consecutive_failures = 0
         self._primary_healthy_since: float | None = None
@@ -205,7 +213,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name="HA Telegram SOCKS5 Tunnel",
+            name="ZverTelegram SOCKS5 VPS",
             update_interval=timedelta(seconds=self.check_interval),
         )
 
@@ -334,6 +342,22 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_error = None
         self._last_error_info = None
         self._last_error_signature = None
+
+    @property
+    def manual_server(self) -> str | None:
+        """Return the persisted manual VPS preference, or None for automatic mode."""
+        return self._manual_server
+
+    async def async_load_preferences(self) -> None:
+        """Restore the manual VPS preference before the first health check."""
+        stored = await self._preferences_store.async_load()
+        if isinstance(stored, dict):
+            host = stored.get("manual_server")
+            self._manual_server = host if host in self.servers else None
+
+    async def _async_save_preferences(self) -> None:
+        """Persist the selector choice independently of transient connection health."""
+        await self._preferences_store.async_save({"manual_server": self._manual_server})
 
     def has_pending_host_key(self, host: str) -> bool:
         """Return whether this VPS has an unconfirmed candidate host key."""
@@ -977,6 +1001,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._operation_lock:
             if self._shutdown:
                 return False
+            # Remember the user's choice even if the VPS is temporarily unreachable.
+            # The selector must not silently jump back to Auto after a failed attempt.
+            self._manual_server = host
+            await self._async_save_preferences()
             if (
                 host == self._active_host
                 and self._active_process is not None
@@ -995,8 +1023,6 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     switched = False
                 else:
                     switched = await self._switch_to(host, reason="manual")
-            if switched:
-                self._manual_server = host
         await self.async_request_refresh()
         return switched
 
@@ -1009,6 +1035,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._shutdown:
                 return False
             self._manual_server = None
+            await self._async_save_preferences()
             if (
                 primary == self._active_host
                 and self._active_process is not None
@@ -1037,6 +1064,31 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._stop_active()
             restarted = bool(target and await self._start_active(target))
         await self.async_request_refresh()
+        if restarted:
+            self._publish_notification(
+                "tunnel_restarted",
+                "SOCKS5-туннель перезапущен",
+                f"SSH SOCKS5-туннель успешно перезапущен.\n\n"
+                f"VPS: `{target}`\n"
+                f"Локальный адрес: `{self.socks_host}:{self.socks_port}`",
+                f"restart_{self.entry.entry_id}",
+                active_server=target,
+                socks_host=self.socks_host,
+                socks_port=self.socks_port,
+            )
+            _LOGGER.info("Managed SOCKS5 tunnel restarted successfully via VPS %s", target)
+        else:
+            reason = self._last_error or "Не удалось запустить SOCKS5-туннель."
+            self._publish_notification(
+                "tunnel_restart_failed",
+                "Не удалось перезапустить SOCKS5-туннель",
+                f"Перезапуск не выполнен.\n\nVPS: `{target or 'не выбран'}`\n"
+                f"Причина: {reason}",
+                f"restart_{self.entry.entry_id}",
+                active_server=target,
+                error=self._last_error,
+            )
+            _LOGGER.error("Managed SOCKS5 tunnel restart failed via VPS %s: %s", target, reason)
         return restarted
 
     async def _async_update_data(self) -> dict[str, Any]:

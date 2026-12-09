@@ -1,10 +1,10 @@
-# HA Telegram SOCKS5 Tunnel
+# ZverTelegram SOCKS5 VPS
 
 A Home Assistant custom integration that manages an SSH SOCKS5 tunnel to Telegram through a primary VPS and ordered backups.
 
 The integration checks SSH access, starts a local SOCKS5 proxy, and verifies HTTPS access to api.telegram.org through it. If the active VPS stops providing Telegram connectivity, a healthy server from the priority list is selected automatically.
 
-The internal integration domain remains ha_tunnel_manager_telegram so upgrades do not create a new config entry or change existing entity IDs. Current version: **0.4.0**. See [CHANGELOG.md](CHANGELOG.md).
+The internal integration domain remains ha_tunnel_manager_telegram so upgrades do not create a new config entry or change existing entity IDs. Current version: **0.4.1**. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -15,7 +15,7 @@ The internal integration domain remains ha_tunnel_manager_telegram so upgrades d
 - SSH authentication and Telegram API checks through SOCKS5.
 - Sensors for tunnel status, active VPS, Telegram API, the latest error, and each server.
 - Actionable diagnostics with an error code, explanation, suggested action, and technical cause.
-- Per-VPS sensor names show the role (primary/backup) and the address from the active configuration.
+- Each VPS sensor belongs to a separate device named with that VPS IP address or hostname; its role remains available as an attribute.
 - One VPS selector with an Auto option and every configured server; one action button to restart only the managed SOCKS5 tunnel.
 - Home Assistant notification after 10 minutes of continuous tunnel outage and on recovery.
 - ha_tunnel_manager_telegram_notification events for automations.
@@ -37,7 +37,7 @@ No Telegram Bot Token is required for the health check; the integration performs
 1. Copy custom_components/ha_tunnel_manager_telegram into /config/custom_components/.
 2. Restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration**.
-4. Select **HA Telegram SOCKS5 Tunnel** and complete the form.
+4. Select **ZverTelegram SOCKS5 VPS** and complete the form.
 
 No configuration.yaml changes are required. The repository is public. Add its URL to HACS as a custom Integration repository.
 
@@ -70,9 +70,9 @@ On the first connection to a VPS with no entry in the dedicated known_hosts file
 
 ## Controls and notifications
 
-Use the single **VPS selection** entity to choose **Auto** or any server configured in the integration. A manual selection is checked end to end before switching. Choosing Auto clears the manual preference and restores automatic priority selection with the primary VPS preferred. After a restart, automatic priority-based selection resumes.
+Use the single **VPS selection** entity to choose **Auto** or any server configured in the integration. A manual selection is checked end to end before switching. Choosing Auto clears the manual preference and restores automatic priority selection with the primary VPS preferred. The manual preference is persisted across Home Assistant restarts. If the selected VPS is temporarily unreachable, the selection remains fixed and the integration switches to it when it recovers. Choosing Auto clears the manual preference.
 
-The only routine action button is **Restart only the SOCKS5 tunnel**. It restarts only the SSH process managed by this integration, never the VPS itself. Host-key confirmation controls are available only when a candidate fingerprint is pending after independent verification. On upgrade, obsolete check-all, per-server switch, and return-to-primary buttons are removed from the entity registry.
+The only routine action button is **Restart only the SOCKS5 tunnel**. It restarts only the SSH process managed by this integration, never the VPS itself. A success or failure notification identifies the VPS and reports the result. A host-key confirmation button is created dynamically only for a VPS with a detected host-key mismatch awaiting independent verification. No such buttons are shown during normal operation. On upgrade, obsolete check-all, per-server switch, and return-to-primary buttons are removed from the entity registry.
 One persistent Home Assistant notification is created after 10 minutes of continuous Telegram API outage through the tunnel. It is dismissed and a recovery notice is created when connectivity returns. Backup VPS failures do not trigger a tunnel-outage alert while the active tunnel remains healthy.
 
 The ha_tunnel_manager_telegram_notification event contains type (outage, recovered, or vps_switched), message, active_server, previous_server, and entry_id. Use it in an automation to send mobile push notifications.

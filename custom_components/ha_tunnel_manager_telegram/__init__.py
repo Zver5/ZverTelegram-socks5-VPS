@@ -28,9 +28,9 @@ PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.SELECT]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up the tunnel manager and its diagnostic entities."""
-    if entry.title != "HA Telegram SOCKS5 Tunnel":
+    if entry.title != "ZverTelegram SOCKS5 VPS":
         hass.config_entries.async_update_entry(
-            entry, title="HA Telegram SOCKS5 Tunnel"
+            entry, title="ZverTelegram SOCKS5 VPS"
         )
     options = {**entry.data, **entry.options}
     ssh_path = shutil.which("ssh")
@@ -68,13 +68,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     _LOGGER.info(
-        "Starting HA Telegram SOCKS5 Tunnel: ssh=%s, private_key=available",
+        "Starting ZverTelegram SOCKS5 VPS: ssh=%s, private_key=available",
         ssh_path,
     )
     coordinator = TunnelManagerCoordinator(hass, entry)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
     try:
+        await coordinator.async_load_preferences()
         await coordinator.async_config_entry_first_refresh()
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except Exception:
