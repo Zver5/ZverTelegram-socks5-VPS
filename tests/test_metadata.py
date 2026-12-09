@@ -40,7 +40,7 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert manifest["name"] == hacs["name"]
-    assert manifest["version"] == "0.4.6"
+    assert manifest["version"] == "0.4.7"
     assert manifest["issue_tracker"].endswith("/issues")
 
 
