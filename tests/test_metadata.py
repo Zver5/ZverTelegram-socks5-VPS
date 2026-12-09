@@ -128,6 +128,7 @@ def test_vps_selector_and_safe_manual_controls_are_present() -> None:
     assert "AUTO_OPTION" in selector and "coordinator.servers" in selector
     assert "async with self._operation_lock" in coordinator
 
+
 def test_notifications_are_rate_limited_and_exposed_as_ha_events() -> None:
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
     notifications = (INTEGRATION / "notifications.py").read_text(encoding="utf-8")
