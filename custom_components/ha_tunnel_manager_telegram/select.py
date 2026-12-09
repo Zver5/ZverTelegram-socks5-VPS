@@ -39,7 +39,7 @@ class VpsSelection(CoordinatorEntity[TunnelManagerCoordinator], SelectEntity):
         self._attr_unique_id = f"{entry.entry_id}_select_vps_selection"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
-            name="HA Telegram SOCKS5 Tunnel",
+            name="ZverTelegram SOCKS5 VPS",
             manufacturer="Zver5",
             model="SSH SOCKS5 failover manager",
         )
