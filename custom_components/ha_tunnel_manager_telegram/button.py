@@ -9,6 +9,7 @@ from homeassistant.helpers import entity_registry
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import TunnelManagerCoordinator
@@ -19,10 +20,9 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Create the tunnel restart and guarded host-key confirmation controls."""
+    """Create the restart control and expose key confirmation only when needed."""
     coordinator: TunnelManagerCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    # Remove obsolete v0.3.x controls from the entity registry on upgrade.
     registry = entity_registry.async_get(hass)
     for registered in list(registry.entities.values()):
         if registered.config_entry_id != entry.entry_id:
@@ -33,19 +33,38 @@ async def async_setup_entry(
             or unique_id == f"{entry.entry_id}_button_return_primary"
             or unique_id.startswith(f"{entry.entry_id}_button_switch_server_")
         )
-        if obsolete:
+        stale_confirmation = (
+            unique_id.startswith(f"{entry.entry_id}_button_confirm_host_key_")
+            and not any(
+                coordinator.has_pending_host_key(host)
+                and unique_id.endswith(f"_{index + 1}")
+                for index, host in enumerate(coordinator.servers)
+            )
+        )
+        if obsolete or stale_confirmation:
             registry.async_remove(registered.entity_id)
 
-    entities: list[TunnelManagerButton] = [
-        TunnelManagerButton(coordinator, entry, "restart_tunnel"),
-    ]
-    entities.extend(
-        TunnelManagerButton(
-            coordinator, entry, "confirm_host_key", host=host, index=index
-        )
-        for index, host in enumerate(coordinator.servers)
-    )
-    async_add_entities(entities)
+    async_add_entities([TunnelManagerButton(coordinator, entry, "restart_tunnel")])
+
+    pending_entities: dict[str, TunnelManagerButton] = {}
+
+    def sync_confirmation_entities() -> None:
+        """Add a confirmation button only while a changed host key is pending."""
+        for index, host in enumerate(coordinator.servers):
+            pending = coordinator.has_pending_host_key(host)
+            existing = pending_entities.get(host)
+            if pending and existing is None:
+                entity = TunnelManagerButton(
+                    coordinator, entry, "confirm_host_key", host=host, index=index
+                )
+                pending_entities[host] = entity
+                async_add_entities([entity])
+            elif not pending and existing is not None:
+                pending_entities.pop(host, None)
+                hass.async_create_task(existing.async_remove(force_remove=True))
+
+    entry.async_on_unload(coordinator.async_add_listener(sync_confirmation_entities))
+    sync_confirmation_entities()
 
 
 class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEntity):
@@ -64,6 +83,7 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
         super().__init__(coordinator)
         self.button_type = button_type
         self.host = host
+        self._last_result: str | None = None
         suffix = f"_{index + 1}" if index is not None else ""
         self._attr_unique_id = f"{entry.entry_id}_button_{button_type}{suffix}"
         self._attr_translation_key = button_type
@@ -78,14 +98,14 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
         }[button_type]
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
-            name="HA Telegram SOCKS5 Tunnel",
+            name="ZverTelegram SOCKS5 VPS",
             manufacturer="Zver5",
             model="SSH SOCKS5 failover manager",
         )
 
     @property
     def available(self) -> bool:
-        """Expose host-key confirmation only while a candidate awaits approval."""
+        """Expose confirmation only while a candidate awaits approval."""
         if self.button_type == "confirm_host_key":
             return (
                 super().available
@@ -94,9 +114,24 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
             )
         return super().available
 
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Expose the outcome of the last manual operation."""
+        return {
+            "result": self._last_result,
+            "vps": self.host or self.coordinator.data.get("active_server")
+            if self.coordinator.data
+            else self.host,
+        }
+
     async def async_press(self) -> None:
         """Run the selected operation without touching unrelated processes."""
         if self.button_type == "restart_tunnel":
-            await self.coordinator.async_restart_tunnel()
+            succeeded = await self.coordinator.async_restart_tunnel()
         elif self.button_type == "confirm_host_key" and self.host is not None:
-            await self.coordinator.async_confirm_host_key(self.host)
+            succeeded = await self.coordinator.async_confirm_host_key(self.host)
+        else:
+            succeeded = False
+        self._last_result = "success" if succeeded else "failed"
+        self._attr_last_pressed = dt_util.utcnow()
+        self.async_write_ha_state()
