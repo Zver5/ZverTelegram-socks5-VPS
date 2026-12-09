@@ -225,7 +225,7 @@ def test_manual_vps_selection_is_persisted_and_selector_reads_coordinator_prefer
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
     selector = (INTEGRATION / "select.py").read_text(encoding="utf-8")
     setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
-    assert "Store(hass, 1" in coordinator
+    assert "_preferences_store = Store(" in coordinator
     assert "async_load_preferences()" in setup
     assert "await self._async_save_preferences()" in coordinator
     assert "preferred = self.coordinator.manual_server" in selector
