@@ -60,14 +60,15 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             # Show the configured VPS address as the sensor name.
             host = coordinator.servers[index]
             self._attr_name = host
-            self._attr_translation_key = None
+            # Keep the translation key: disabling it to show the host as the
+            # entity name also disables localized translations for sensor states.
         # Prefer Home Assistant icon translations for Telegram so the icon is
         # resolved consistently in the entity list, more-info dialog, and history.
         if sensor_type != "telegram":
             self._attr_icon = {
                 "status": "mdi:vpn",
                 "active": "mdi:server-network",
-                "selected": "mdi:server-check",
+                "selected": "mdi:server",
                 "switch": "mdi:swap-horizontal",
                 "error": "mdi:alert-circle-outline",
                 "server": "mdi:server",
