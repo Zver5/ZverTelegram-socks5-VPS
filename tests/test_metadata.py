@@ -256,3 +256,17 @@ def test_all_vps_sensors_share_the_integration_device() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
     assert 'identifiers={(DOMAIN, entry.entry_id)}' in sensor
     assert 'f"{entry.entry_id}_vps_{host}"' not in sensor
+
+
+
+def test_selected_active_and_switching_states_are_exposed_separately() -> None:
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert '"selected_server": self._manual_server' in coordinator
+    assert '"switch_state": self._switch_state' in coordinator
+    assert 'self._set_switch_state("checking", host)' in coordinator
+    assert 'self._set_switch_state("connecting", host)' in coordinator
+    assert 'self._set_switch_state("restoring", previous_host' in coordinator
+    assert 'self._set_switch_state("error", host, detail)' in coordinator
+    assert 'TunnelManagerSensor(coordinator, entry, "selected")' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "switch")' in sensor
