@@ -32,8 +32,7 @@
     },
     "abort": {
       "already_configured": "This integration is already configured."
-    },
-    "data": {}
+    }
   },
   "options": {
     "step": {
