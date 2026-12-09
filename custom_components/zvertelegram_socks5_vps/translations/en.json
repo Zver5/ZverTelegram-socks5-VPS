@@ -76,9 +76,6 @@
           "tunnel_running": {
             "name": "SSH tunnel process running"
           },
-          "telegram_available": {
-            "name": "Telegram API available"
-          },
           "socks_endpoint": {
             "name": "Local SOCKS5 endpoint"
           },
@@ -147,7 +144,7 @@
         }
       },
       "telegram": {
-        "name": "Telegram API via tunnel",
+        "name": "Telegram API availability via tunnel",
         "state_attributes": {
           "active_server": {
             "name": "Active server"

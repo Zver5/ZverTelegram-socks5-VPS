@@ -115,7 +115,6 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "switch_detail": data.get("switch_detail"),
                 "active_label": data.get("active_label"),
                 "tunnel_running": data.get("tunnel_running", False),
-                "telegram_available": data.get("telegram_available", False),
                 "socks_endpoint": "{}:{}".format(
                     data.get("socks_host", "127.0.0.1"),
                     data.get("socks_port", 1081),

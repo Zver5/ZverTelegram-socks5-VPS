@@ -76,9 +76,6 @@
           "tunnel_running": {
             "name": "Процесс SSH-туннеля запущен"
           },
-          "telegram_available": {
-            "name": "Telegram API доступен"
-          },
           "socks_endpoint": {
             "name": "Локальный адрес SOCKS5"
           },
@@ -147,7 +144,7 @@
         }
       },
       "telegram": {
-        "name": "Telegram API через туннель",
+        "name": "Доступность Telegram API через туннель",
         "state_attributes": {
           "active_server": {
             "name": "Активный сервер"

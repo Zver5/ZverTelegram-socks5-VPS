@@ -29,6 +29,7 @@ from .const import (
     CONF_SSH_PORT,
     CONF_USERNAME,
     DEFAULT_CHECK_INTERVAL,
+    DEFAULT_SOCKS_PORT,
     DOMAIN,
     KNOWN_HOSTS_FILE,
 )
@@ -175,7 +176,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.username = str(options[CONF_USERNAME])
         self.private_key = str(Path(options[CONF_PRIVATE_KEY]).expanduser())
         self.socks_host = str(options[CONF_SOCKS_HOST])
-        self.socks_port = int(options[CONF_SOCKS_PORT])
+        # Ignore legacy values such as 1080; the local endpoint is fixed.
+        self.socks_port = DEFAULT_SOCKS_PORT
         self.ssh_port = int(options[CONF_SSH_PORT])
         self.check_interval = int(
             options.get(CONF_CHECK_INTERVAL, DEFAULT_CHECK_INTERVAL)

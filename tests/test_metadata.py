@@ -40,7 +40,7 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert manifest["name"] == hacs["name"]
-    assert manifest["version"] == "0.4.4"
+    assert manifest["version"] == "0.4.5"
     assert manifest["issue_tracker"].endswith("/issues")
 
 
@@ -70,6 +70,8 @@ def test_setup_forms_have_no_extra_descriptions_or_legacy_port_text() -> None:
         )
         assert "description" not in translations["config"]["step"]["user"]
         assert "description" not in translations["options"]["step"]["init"]
+        assert "socks_port" not in translations["config"]["step"]["user"]["data"]
+        assert "socks_port" not in translations["options"]["step"]["init"]["data"]
         form_text = json.dumps(
             {
                 "user": translations["config"]["step"]["user"],
@@ -78,6 +80,32 @@ def test_setup_forms_have_no_extra_descriptions_or_legacy_port_text() -> None:
             ensure_ascii=False,
         )
         assert "1080" not in form_text
+
+
+def test_local_socks_port_is_fixed_and_legacy_values_are_ignored() -> None:
+    flow = (INTEGRATION / "config_flow.py").read_text(encoding="utf-8")
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    schema = flow.split("def _schema", 1)[1].split("async def _validate_input", 1)[0]
+    assert "CONF_SOCKS_PORT" not in schema
+    assert "updated[CONF_SOCKS_PORT] = DEFAULT_SOCKS_PORT" in flow
+    assert "self.socks_port = DEFAULT_SOCKS_PORT" in coordinator
+    assert "DEFAULT_SOCKS_PORT = 1081" in (INTEGRATION / "const.py").read_text(encoding="utf-8")
+
+
+def test_telegram_availability_is_only_exposed_as_localised_sensor() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    english = json.loads(
+        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
+    )
+    russian = json.loads(
+        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
+    )
+    assert '"telegram_available": data.get("telegram_available"' not in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "telegram")' in sensor
+    assert english["entity"]["sensor"]["telegram"]["name"] == "Telegram API availability via tunnel"
+    assert russian["entity"]["sensor"]["telegram"]["name"] == "Доступность Telegram API через туннель"
+    assert "telegram_available" not in english["entity"]["sensor"]["status"]["state_attributes"]
+    assert "telegram_available" not in russian["entity"]["sensor"]["status"]["state_attributes"]
 
 
 def test_new_installation_uses_empty_vps_list_and_default_ha_ssh_key() -> None:
