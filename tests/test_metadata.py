@@ -55,13 +55,13 @@ def test_dedicated_error_sensor_is_present_in_both_languages() -> None:
     assert russian["entity"]["sensor"]["error"]["name"] == "Последняя ошибка туннеля"
 
 
-def test_existing_socks_port_remains_reserved() -> None:
+def test_socks_port_1080_is_not_special_cased() -> None:
     constants = (INTEGRATION / "const.py").read_text(encoding="utf-8")
     setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
     flow = (INTEGRATION / "config_flow.py").read_text(encoding="utf-8")
     assert "DEFAULT_SOCKS_PORT = 1081" in constants
-    assert "socks_port == 1080" in setup
-    assert "== 1080" in flow
+    assert "socks_port == 1080" not in setup
+    assert "== 1080" not in flow
 
 
 def test_new_installation_uses_empty_vps_list_and_default_ha_ssh_key() -> None:
