@@ -1,80 +1,79 @@
-# Changelog
+# История изменений
 
 ## 0.4.1
 
-- Persist the manual VPS selector preference and keep the selected option visible even when that VPS is temporarily unreachable.
-- Create SSH host-key confirmation buttons dynamically only while a changed key is pending; remove them after confirmation.
-- Report managed SOCKS5 restart success or failure through a persistent Home Assistant notification and button attributes.
-- Place each per-VPS health sensor on a separate Home Assistant device named with the configured VPS address; use the address as the visible sensor name.
-- Standardize the integration technical domain and folder as zvertelegram_socks5_vps; this release is intended for a fresh installation.
-- Keep the SOCKS5 endpoint fixed; automatic VPS failover never changes the configured local port.
+- Исправлено сохранение ручного выбора VPS: выбранный сервер остаётся выбранным, даже если он временно недоступен.
+- Кнопки подтверждения SSH host key теперь создаются только при обнаружении изменённого ключа и удаляются после подтверждения.
+- Добавлены постоянные уведомления Home Assistant об успешном или неудачном перезапуске управляемого SOCKS5-туннеля; результат также отображается в атрибутах кнопки.
+- Датчик состояния каждого VPS размещается на отдельном устройстве Home Assistant. Название устройства и датчика соответствует настроенному адресу VPS.
+- Техническое имя интеграции и каталог приведены к единому виду: `zvertelegram_socks5_vps`. Этот выпуск предназначен для новой установки.
+- Локальная конечная точка SOCKS5 остаётся неизменной: автоматическое переключение между VPS не меняет настроенный локальный порт.
 
 ## 0.4.0
 
-- Add a single VPS selector with automatic mode and all configured servers; remove redundant per-server switch buttons and the separate return-to-primary control.
-- Keep only the managed SOCKS5 restart action; remove the redundant all-VPS manual check button.
-- Remove obsolete control entities from the entity registry during upgrade.
-- Keep per-VPS SSH host-key confirmation unavailable until a changed key is independently verified.
-- Update public repository links and add tag-based release automation.
-
+- Добавлен единый селектор VPS с автоматическим режимом и всеми настроенными серверами. Удалены отдельные кнопки переключения на каждый сервер и отдельная кнопка возврата на основной VPS.
+- Оставлено только действие перезапуска управляемого SOCKS5-туннеля; удалена дублирующая кнопка ручной проверки всех VPS.
+- При обновлении удаляются устаревшие управляющие сущности из реестра сущностей Home Assistant.
+- Подтверждение SSH host key для каждого VPS недоступно до независимой проверки изменившегося ключа.
+- Обновлены публичные ссылки на репозиторий и добавлена автоматическая публикация релизов по Git-тегам.
 
 ## 0.3.0
 
-- Add explicit SSH host-key recovery: show SHA256 fingerprints, require independent out-of-band verification, and confirm the replacement per VPS.
-- Back up and atomically replace only the selected VPS entry in the integration-owned known_hosts file; never modify the SSH add-on's known_hosts.
-- Show primary/backup roles and configured addresses in VPS sensors and controls.
-- Add a dedicated confirmation control for each configured VPS and repeat the host-key scan before accepting a candidate.
+- Добавлен механизм восстановления после изменения SSH host key: отображение отпечатка SHA256, обязательная независимая проверка по внешнему каналу и отдельное подтверждение нового ключа для каждого VPS.
+- Реализовано резервное копирование и атомарная замена только записи выбранного VPS в файле known_hosts, принадлежащем интеграции. Файл known_hosts SSH-аддона не изменяется.
+- В датчиках и элементах управления VPS отображаются роли основного и резервного серверов, а также настроенные адреса.
+- Добавлен отдельный элемент подтверждения для каждого VPS; перед принятием нового ключа сканирование выполняется повторно.
 
 ## 0.2.7
 
-- Add a dedicated Home Assistant brand icon and dark-theme icon for the integration.
-- Define the Telegram API sensor icon through Home Assistant icon translations (`mdi:send-circle`).
-- Create a VPS selection button for every configured server, including the primary server.
-- Keep "Return to primary VPS" as a separate action that clears manual preference and restores automatic failback.
-- Update dynamic selection button names to "Select VPS {host}" / "Выбрать VPS {host}".
+- Добавлена отдельная фирменная иконка Home Assistant и вариант иконки для тёмной темы.
+- Иконка датчика Telegram API задаётся через переводы иконок Home Assistant (`mdi:send-circle`).
+- Добавлена кнопка выбора каждого настроенного VPS, включая основной сервер.
+- Действие «Вернуться на основной VPS» оставлено отдельной кнопкой: оно сбрасывает ручной выбор и восстанавливает автоматическое переключение на основной сервер.
+- Динамические кнопки выбора сервера используют названия «Select VPS {host}» / «Выбрать VPS {host}».
 
 ## 0.2.6
 
-- Keep each per-VPS sensor's visible name to the configured IP address or hostname only.
-- Provide manual backup selection, a one-click return to the primary VPS, an immediate health check, and a managed-tunnel restart button.
-- Serialize background checks and manual actions to prevent overlapping SSH process changes.
-- Send one persistent Home Assistant notification after a continuous Telegram tunnel outage of 10 minutes and a recovery notice when service returns.
-- Dismiss stale outage notifications after recovery, including when Home Assistant restarted during the outage.
-- Notify on VPS switches and expose a Home Assistant event for automations.
-- Report the duration of the Telegram connectivity check without mislabeling the HTTPS/TLS probe as a raw network ping.
-- Keep manually selected backup preference until return-to-primary or integration/Home Assistant restart; resume automatic priority selection after restart.
-- Keep strict SSH host-key verification; manual switch actions never bypass a changed host key.
+- Название каждого датчика VPS ограничено настроенным IP-адресом или именем хоста.
+- Добавлены ручной выбор резервного сервера, возврат на основной VPS одним нажатием, немедленная проверка состояния и кнопка перезапуска управляемого туннеля.
+- Фоновые проверки и ручные действия выполняются последовательно, чтобы исключить одновременное изменение SSH-процессов.
+- Добавлено одно постоянное уведомление Home Assistant, если соединение с Telegram через туннель отсутствует непрерывно в течение 10 минут; после восстановления отправляется уведомление о восстановлении.
+- Устаревшие уведомления о сбое закрываются после восстановления, в том числе если Home Assistant перезапустился во время сбоя.
+- Добавлены уведомления о переключении VPS и событие Home Assistant для автоматизаций.
+- Отображается длительность проверки соединения с Telegram; HTTPS/TLS-проверка больше не называется обычным сетевым ping.
+- Ручной выбор резервного VPS сохраняется до возврата на основной сервер или перезапуска интеграции/Home Assistant. После перезапуска снова используется автоматический выбор по приоритету.
+- Сохранена строгая проверка SSH host key: ручное переключение не обходят проверку изменившегося ключа.
 
 ## 0.2.5
 
-- Show each per-VPS sensor using only its configured IP address or hostname.
-- Add manual buttons to check all VPS, restart the managed tunnel, prefer a selected backup VPS, and return to automatic primary selection.
-- Serialize background checks and manual control operations to avoid SSH process races.
-- Add Home Assistant persistent notifications after a continuous tunnel outage of more than 10 minutes, and one recovery notification.
-- Fire `zvertelegram_socks5_vps_notification` events for outage, recovery, and VPS-switch automations.
-- Replace repeated VPS-switch notices instead of accumulating notification spam.
-- Expose Telegram connectivity-check duration and total VPS check duration in sensor attributes; name the measurement accurately rather than implying a pure network ping.
-- Document that manual VPS preference resets to automatic priority selection after an integration or Home Assistant restart.
-- Fix the outage notification identifier so the persistent alert is dismissed correctly on recovery.
-- Preserve the reserved SOCKS5 port 1080 and the configured local endpoint.
-- Keep SSH host-key verification strict; no action automatically accepts a changed server key.
+- Каждый датчик VPS отображается только под настроенным IP-адресом или именем хоста.
+- Добавлены ручные кнопки проверки всех VPS, перезапуска управляемого туннеля, выбора резервного VPS и возврата к автоматическому выбору основного сервера.
+- Фоновые проверки и ручные операции управления выполняются последовательно, чтобы исключить конфликты SSH-процессов.
+- Добавлены постоянные уведомления Home Assistant после непрерывного отсутствия туннеля более 10 минут и одно уведомление о восстановлении.
+- Добавлены события Home Assistant `zvertelegram_socks5_vps_notification` для автоматизаций при сбое, восстановлении и переключении VPS.
+- Повторные уведомления о переключении VPS заменяют предыдущие, а не накапливаются.
+- В атрибутах датчиков отображается длительность проверки соединения с Telegram и общая длительность проверки VPS. Названия измерений не вводят в заблуждение, представляя их как обычный сетевой ping.
+- Задокументировано, что ручной выбор VPS сбрасывается к автоматическому выбору по приоритету после перезапуска интеграции или Home Assistant.
+- Исправлен идентификатор уведомления о сбое: после восстановления постоянное уведомление корректно закрывается.
+- Сохранены зарезервированный SOCKS5-порт 1080 и настроенная локальная конечная точка.
+- Сохранена строгая проверка SSH host key: ни одно действие не принимает изменившийся ключ сервера автоматически.
 
 ## 0.2.4
 
-- Localize all per-VPS connection and diagnostic states in Russian and English.
-- Name each VPS sensor with its configured IP address or hostname instead of a numeric index.
-- Keep existing entity unique IDs and the integration domain unchanged.
-- Keep configured VPS addresses dynamic; no personal VPS addresses are embedded in defaults.
+- Все состояния подключения и диагностики VPS локализованы на русский и английский языки.
+- Датчик каждого VPS называется по настроенному IP-адресу или имени хоста, а не по числовому индексу.
+- Сохранены существующие unique ID сущностей и домен интеграции.
+- Адреса VPS задаются динамически; персональные адреса серверов не встроены в значения по умолчанию.
 
 ## 0.2.3
 
-- Added detailed SSH, key-file, DNS, network, SOCKS5, and Telegram/TLS diagnostics.
-- Added a dedicated Home Assistant sensor for the latest tunnel error.
-- Added private-key validation for file existence, readability, permissions, OpenSSH format, and passphrase requirements.
-- Added validation for VPS addresses and SSH usernames.
-- Drained persistent SSH stderr continuously to avoid a blocked SSH process when its pipe buffer fills.
-- Reduced repeated health-check logging and avoided an unnecessary second Telegram probe on every polling cycle.
-- Added Russian translations and rewrote the Russian and English documentation.
-- Updated the existing config-entry display name without changing the integration domain or existing entity IDs.
-- Added unit tests, CI, Hassfest validation, and Marketplace metadata.
-- Kept the integration domain unchanged and reserved local SOCKS5 port 1080.
+- Добавлена подробная диагностика SSH, файла ключа, DNS, сети, SOCKS5 и Telegram/TLS.
+- Добавлен отдельный датчик Home Assistant для отображения последней ошибки туннеля.
+- Добавлена проверка приватного ключа: существование файла, доступность для чтения, права доступа, формат OpenSSH и необходимость парольной фразы.
+- Добавлена проверка адресов VPS и имён пользователей SSH.
+- Поток ошибок SSH (stderr) считывается непрерывно, чтобы избежать блокировки SSH-процесса при заполнении буфера канала.
+- Сокращено повторное журналирование проверок состояния и устранён лишний второй запрос к Telegram в каждом цикле опроса.
+- Добавлены переводы на русский язык и переработана документация на русском и английском языках.
+- Обновлено отображаемое имя существующей записи конфигурации без изменения домена интеграции и идентификаторов существующих сущностей.
+- Добавлены модульные тесты, CI, проверка Hassfest и метаданные для каталога интеграций.
+- Домен интеграции оставлен без изменений; локальный SOCKS5-порт 1080 зарезервирован.
