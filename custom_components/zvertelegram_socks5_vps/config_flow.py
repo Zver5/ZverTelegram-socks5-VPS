@@ -1,4 +1,4 @@
-"""Config flow for HA Telegram SOCKS5 Tunnel."""
+"""Config flow for ZverTelegram SOCKS5 VPS."""
 
 from __future__ import annotations
 
@@ -147,10 +147,10 @@ class TunnelManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             errors, updated = await _validate_input(self.hass, user_input)
             if not errors:
-                await self.async_set_unique_id("ha_tunnel_manager_telegram")
+                await self.async_set_unique_id("zvertelegram_socks5_vps")
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title="HA Telegram SOCKS5 Tunnel",
+                    title="ZverTelegram SOCKS5 VPS",
                     data=updated,
                 )
 

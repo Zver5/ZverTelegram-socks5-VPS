@@ -4,7 +4,7 @@ A Home Assistant custom integration that manages an SSH SOCKS5 tunnel to Telegra
 
 The integration checks SSH access, starts a local SOCKS5 proxy, and verifies HTTPS access to api.telegram.org through it. If the active VPS stops providing Telegram connectivity, a healthy server from the priority list is selected automatically.
 
-The internal integration domain remains ha_tunnel_manager_telegram so upgrades do not create a new config entry or change existing entity IDs. Current version: **0.4.1**. See [CHANGELOG.md](CHANGELOG.md).
+The integration domain is zvertelegram_socks5_vps. This is a new installation; migration of config entries from the previous domain is not provided. Current version: **0.4.1**. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -18,7 +18,7 @@ The internal integration domain remains ha_tunnel_manager_telegram so upgrades d
 - Each VPS sensor belongs to a separate device named with that VPS IP address or hostname; its role remains available as an attribute.
 - One VPS selector with an Auto option and every configured server; one action button to restart only the managed SOCKS5 tunnel.
 - Home Assistant notification after 10 minutes of continuous tunnel outage and on recovery.
-- ha_tunnel_manager_telegram_notification events for automations.
+- zvertelegram_socks5_vps_notification events for automations.
 - Dedicated known_hosts; a changed SSH host key is never accepted automatically.
 - Stops only SSH processes started by this integration.
 
@@ -34,7 +34,7 @@ No Telegram Bot Token is required for the health check; the integration performs
 
 ## Installation
 
-1. Copy custom_components/ha_tunnel_manager_telegram into /config/custom_components/.
+1. Copy custom_components/zvertelegram_socks5_vps into /config/custom_components/.
 2. Restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration**.
 4. Select **ZverTelegram SOCKS5 VPS** and complete the form.
@@ -66,7 +66,7 @@ The integration creates sensors for tunnel status, active VPS, Telegram API, the
 
 Diagnostics distinguish DNS errors, SSH-port and network failures, authentication, private-key problems, SSH host-key changes, local SOCKS5 failures, Telegram connectivity, and TLS errors. OpenSSH's Permission denied (publickey) response cannot distinguish a bad username from a mismatched key; the integration names both likely causes.
 
-On the first connection to a VPS with no entry in the dedicated known_hosts file, OpenSSH uses accept-new: the first-seen host key is stored automatically (TOFU). Any subsequent mismatch is blocked and requires manual verification. For ssh_host_key_changed, the integration collects candidate keys with ssh-keyscan, displays their SHA256 fingerprints in a persistent notification, and **does not install them automatically**. Verify the fingerprints through an independent channel, such as the provider web console or the VPS local console. On the VPS, run `for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && ssh-keygen -lf "$f"; done`. Only after every fingerprint matches should you press the separate confirmation button for that VPS. Before replacing the entry, the integration scans the keys again, backs up its own `/config/ha_tunnel_manager_telegram_known_hosts` file, and changes only the selected server's entry. It never touches the SSH add-on's `/data/.ssh/known_hosts`. Confirmation is cancelled if the keys changed after the notification was shown.
+On the first connection to a VPS with no entry in the dedicated known_hosts file, OpenSSH uses accept-new: the first-seen host key is stored automatically (TOFU). Any subsequent mismatch is blocked and requires manual verification. For ssh_host_key_changed, the integration collects candidate keys with ssh-keyscan, displays their SHA256 fingerprints in a persistent notification, and **does not install them automatically**. Verify the fingerprints through an independent channel, such as the provider web console or the VPS local console. On the VPS, run `for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && ssh-keygen -lf "$f"; done`. Only after every fingerprint matches should you press the separate confirmation button for that VPS. Before replacing the entry, the integration scans the keys again, backs up its own `/config/zvertelegram_socks5_vps_known_hosts` file, and changes only the selected server's entry. It never touches the SSH add-on's `/data/.ssh/known_hosts`. Confirmation is cancelled if the keys changed after the notification was shown.
 
 ## Controls and notifications
 
@@ -75,7 +75,7 @@ Use the single **VPS selection** entity to choose **Auto** or any server configu
 The only routine action button is **Restart only the SOCKS5 tunnel**. It restarts only the SSH process managed by this integration, never the VPS itself. A success or failure notification identifies the VPS and reports the result. A host-key confirmation button is created dynamically only for a VPS with a detected host-key mismatch awaiting independent verification. No such buttons are shown during normal operation. On upgrade, obsolete check-all, per-server switch, and return-to-primary buttons are removed from the entity registry.
 One persistent Home Assistant notification is created after 10 minutes of continuous Telegram API outage through the tunnel. It is dismissed and a recovery notice is created when connectivity returns. Backup VPS failures do not trigger a tunnel-outage alert while the active tunnel remains healthy.
 
-The ha_tunnel_manager_telegram_notification event contains type (outage, recovered, or vps_switched), message, active_server, previous_server, and entry_id. Use it in an automation to send mobile push notifications.
+The zvertelegram_socks5_vps_notification event contains type (outage, recovered, or vps_switched), message, active_server, previous_server, and entry_id. Use it in an automation to send mobile push notifications.
 
 ## Development
 

@@ -12,7 +12,7 @@ import pytest
 HOST_KEYS_PATH = (
     Path(__file__).parents[1]
     / "custom_components"
-    / "ha_tunnel_manager_telegram"
+    / "zvertelegram_socks5_vps"
     / "host_keys.py"
 )
 _SPEC = importlib.util.spec_from_file_location("tunnel_host_keys", HOST_KEYS_PATH)
@@ -124,7 +124,7 @@ def test_replace_host_keys_backs_up_and_changes_only_selected_vps(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    known_hosts = tmp_path / "ha_tunnel_manager_telegram_known_hosts"
+    known_hosts = tmp_path / "zvertelegram_socks5_vps_known_hosts"
     original = (
         "192.0.2.10 ssh-ed25519 OLDKEYDATA\n"
         "192.0.2.11 ssh-ed25519 OTHERKEYDATA\n"
@@ -185,7 +185,7 @@ def test_replace_host_keys_preserves_original_when_ssh_keygen_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    known_hosts = tmp_path / "ha_tunnel_manager_telegram_known_hosts"
+    known_hosts = tmp_path / "zvertelegram_socks5_vps_known_hosts"
     original = "192.0.2.10 ssh-ed25519 OLDKEYDATA\\n"
     known_hosts.write_text(original, encoding="utf-8")
 

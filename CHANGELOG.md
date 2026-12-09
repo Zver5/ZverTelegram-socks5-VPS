@@ -6,7 +6,7 @@
 - Create SSH host-key confirmation buttons dynamically only while a changed key is pending; remove them after confirmation.
 - Report managed SOCKS5 restart success or failure through a persistent Home Assistant notification and button attributes.
 - Place each per-VPS health sensor on a separate Home Assistant device named with the configured VPS address; use the address as the visible sensor name.
-- Rename the integration display name to ZverTelegram SOCKS5 VPS while preserving the existing integration domain and entity identifiers.
+- Standardize the integration technical domain and folder as zvertelegram_socks5_vps; this release is intended for a fresh installation.
 - Keep the SOCKS5 endpoint fixed; automatic VPS failover never changes the configured local port.
 
 ## 0.4.0
@@ -51,7 +51,7 @@
 - Add manual buttons to check all VPS, restart the managed tunnel, prefer a selected backup VPS, and return to automatic primary selection.
 - Serialize background checks and manual control operations to avoid SSH process races.
 - Add Home Assistant persistent notifications after a continuous tunnel outage of more than 10 minutes, and one recovery notification.
-- Fire `ha_tunnel_manager_telegram_notification` events for outage, recovery, and VPS-switch automations.
+- Fire `zvertelegram_socks5_vps_notification` events for outage, recovery, and VPS-switch automations.
 - Replace repeated VPS-switch notices instead of accumulating notification spam.
 - Expose Telegram connectivity-check duration and total VPS check duration in sensor attributes; name the measurement accurately rather than implying a pure network ping.
 - Document that manual VPS preference resets to automatic priority selection after an integration or Home Assistant restart.

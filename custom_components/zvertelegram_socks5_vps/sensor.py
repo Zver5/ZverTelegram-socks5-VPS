@@ -1,4 +1,4 @@
-"""Diagnostic sensors for HA Tunnel Manager Telegram."""
+"""Diagnostic sensors for ZverTelegram SOCKS5 VPS."""
 
 from __future__ import annotations
 
