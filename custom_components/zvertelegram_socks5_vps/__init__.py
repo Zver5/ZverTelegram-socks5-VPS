@@ -15,9 +15,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from .const import (
     CONF_PRIVATE_KEY,
     CONF_SOCKS_HOST,
-    CONF_SOCKS_PORT,
     DEFAULT_SOCKS_HOST,
-    DEFAULT_SOCKS_PORT,
     DOMAIN,
 )
 from .coordinator import TunnelManagerCoordinator
@@ -40,7 +38,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     socks_host = options.get(CONF_SOCKS_HOST, DEFAULT_SOCKS_HOST)
-    socks_port = int(options.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT))
     if socks_host != "127.0.0.1":
         raise ConfigEntryNotReady("SOCKS5 must bind to 127.0.0.1 only")
     key_path = Path(options[CONF_PRIVATE_KEY]).expanduser()
