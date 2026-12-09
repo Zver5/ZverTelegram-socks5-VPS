@@ -3,7 +3,6 @@
     "step": {
       "user": {
         "title": "Configure ZverTelegram SOCKS5 VPS",
-        "description": "Enter VPS addresses in priority order, one per line. The first server is primary. Use a private SSH key available to Home Assistant.",
         "data": {
           "servers": "VPS addresses (one per line)",
           "username": "SSH username",
@@ -37,7 +36,6 @@
     "step": {
       "init": {
         "title": "Tunnel settings",
-        "description": "Changes are applied by reloading this integration. The local SOCKS endpoint must remain fixed so Telegram Bot clients keep using the same address.",
         "data": {
           "servers": "VPS addresses (one per line, priority order)",
           "username": "SSH username",
