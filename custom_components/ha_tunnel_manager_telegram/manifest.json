@@ -1,0 +1,13 @@
+{
+  "domain": "ha_tunnel_manager_telegram",
+  "name": "HA Telegram SOCKS5 Tunnel",
+  "codeowners": [
+    "@Zver5"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/Zver5/ZverTelegram-socks5-VPS",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Zver5/ZverTelegram-socks5-VPS/issues",
+  "requirements": [],
+  "version": "0.4.0"
+}

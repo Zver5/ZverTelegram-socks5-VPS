@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Validate tag and extract release notes
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          manifest = json.loads(
+              Path("custom_components/ha_tunnel_manager_telegram/manifest.json").read_text()
+          )
+          version = manifest["version"]
+          if tag != f"v{version}":
+              raise SystemExit(f"Tag {tag} does not match manifest version {version}")
+
+          changelog = Path("CHANGELOG.md").read_text()
+          match = re.search(
+              rf"^## {re.escape(version)}\s*$\n(.*?)(?=^## |\Z)",
+              changelog,
+              flags=re.MULTILINE | re.DOTALL,
+          )
+          if not match or not match.group(1).strip():
+              raise SystemExit(f"No release notes found for version {version}")
+          Path("release_notes.md").write_text(match.group(1).strip() + "\n")
+          PY
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: HA Telegram SOCKS5 Tunnel ${{ github.ref_name }}
+          body_path: release_notes.md

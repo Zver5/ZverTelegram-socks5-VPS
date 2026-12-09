@@ -1,0 +1,1288 @@
+"""SSH SOCKS5 tunnel manager and Telegram connectivity coordinator."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import socket
+import ssl
+import struct
+import subprocess
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+
+from .const import (
+    CONF_CHECK_INTERVAL,
+    CONF_PRIVATE_KEY,
+    CONF_SERVERS,
+    CONF_SOCKS_HOST,
+    CONF_SOCKS_PORT,
+    CONF_SSH_PORT,
+    CONF_USERNAME,
+    DEFAULT_CHECK_INTERVAL,
+    DOMAIN,
+    KNOWN_HOSTS_FILE,
+)
+from .diagnostics import diagnose_ssh_error, diagnose_telegram_error, format_error
+from .host_keys import (
+    HostKeyScanError,
+    HostKeyUpdateError,
+    is_host_key_changed_error,
+    replace_host_keys,
+    scan_host_keys,
+)
+from .notifications import TunnelOutageTracker
+
+_LOGGER = logging.getLogger(__name__)
+TELEGRAM_HOST = "api.telegram.org"
+TELEGRAM_PORT = 443
+FAILOVER_FAILURES = 2
+FAILBACK_STABLE_SECONDS = 300
+SSH_CONNECT_TIMEOUT = 8
+SOCKS_PROBE_TIMEOUT = 8
+
+
+def _free_local_port() -> int:
+    """Return an available local TCP port for a temporary probe tunnel."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _assert_local_port_free(host: str, port: int) -> None:
+    """Verify the configured SOCKS endpoint is free without taking over a listener."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind((host, port))
+        except OSError as err:
+            raise OSError(
+                f"Configured SOCKS endpoint {host}:{port} is already in use. "
+                "The integration will not choose another port because Telegram "
+                "Bot may be configured to use this fixed endpoint."
+            ) from err
+
+
+def _recv_exact(sock: socket.socket, count: int) -> bytes:
+    """Read exactly count bytes from a socket."""
+    result = bytearray()
+    while len(result) < count:
+        chunk = sock.recv(count - len(result))
+        if not chunk:
+            raise OSError("Connection closed during SOCKS5 handshake")
+        result.extend(chunk)
+    return bytes(result)
+
+
+def _probe_telegram_via_socks(proxy_host: str, proxy_port: int) -> tuple[bool, str]:
+    """Check Telegram HTTPS through a SOCKS5 proxy, resolving the host remotely."""
+    try:
+        with socket.create_connection(
+            (proxy_host, proxy_port), timeout=SOCKS_PROBE_TIMEOUT
+        ) as raw_sock:
+            raw_sock.settimeout(SOCKS_PROBE_TIMEOUT)
+            raw_sock.sendall(b"\x05\x01\x00")
+            if _recv_exact(raw_sock, 2) != b"\x05\x00":
+                return False, "SOCKS5 authentication negotiation failed"
+
+            host_bytes = TELEGRAM_HOST.encode("idna")
+            request = (
+                b"\x05\x01\x00\x03"
+                + bytes((len(host_bytes),))
+                + host_bytes
+                + struct.pack("!H", TELEGRAM_PORT)
+            )
+            raw_sock.sendall(request)
+            response = _recv_exact(raw_sock, 4)
+            if response[0] != 5 or response[1] != 0:
+                reply_names = {
+                    1: "general failure",
+                    2: "connection not allowed by ruleset",
+                    3: "network unreachable",
+                    4: "host unreachable",
+                    5: "connection refused",
+                    6: "TTL expired",
+                    7: "command not supported",
+                    8: "address type not supported",
+                }
+                reply = response[1]
+                description = reply_names.get(reply, "unknown SOCKS5 error")
+                return (
+                    False,
+                    f"SOCKS5 connect rejected: {description} (reply code {reply})",
+                )
+
+            address_type = response[3]
+            if address_type == 1:
+                _recv_exact(raw_sock, 6)
+            elif address_type == 3:
+                domain_length = _recv_exact(raw_sock, 1)[0]
+                _recv_exact(raw_sock, domain_length + 2)
+            elif address_type == 4:
+                _recv_exact(raw_sock, 18)
+            else:
+                return False, "Invalid SOCKS5 address type"
+
+            context = ssl.create_default_context()
+            with context.wrap_socket(
+                raw_sock, server_hostname=TELEGRAM_HOST
+            ) as tls_sock:
+                request = (
+                    f"HEAD / HTTP/1.1\r\nHost: {TELEGRAM_HOST}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("ascii")
+                tls_sock.sendall(request)
+                response_line = bytearray()
+                while b"\r\n" not in response_line and len(response_line) < 1024:
+                    chunk = tls_sock.recv(1)
+                    if not chunk:
+                        break
+                    response_line.extend(chunk)
+
+            if not response_line.startswith(b"HTTP/"):
+                return False, "Telegram API returned no valid HTTP response"
+            return True, response_line.decode("ascii", errors="replace").strip()
+    except ConnectionRefusedError as err:
+        return False, f"Local SOCKS5 listener connection refused: {err}"
+    except ssl.SSLCertVerificationError as err:
+        return False, f"TLS certificate verification failed: {err}"
+    except ssl.SSLError as err:
+        return False, f"TLS handshake failed: {err}"
+    except socket.gaierror as err:
+        return False, f"DNS resolution failed: {err}"
+    except TimeoutError as err:
+        return False, f"Telegram connection timed out: {err}"
+    except OSError as err:
+        return False, f"{type(err).__name__}: {err}"
+
+
+class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Manage prioritized SSH SOCKS5 tunnels and probe Telegram reachability."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        options = {**entry.data, **entry.options}
+        self.hass = hass
+        self.entry = entry
+        self.servers: list[str] = list(options[CONF_SERVERS])
+        self.username = str(options[CONF_USERNAME])
+        self.private_key = str(Path(options[CONF_PRIVATE_KEY]).expanduser())
+        self.socks_host = str(options[CONF_SOCKS_HOST])
+        self.socks_port = int(options[CONF_SOCKS_PORT])
+        self.ssh_port = int(options[CONF_SSH_PORT])
+        self.check_interval = int(
+            options.get(CONF_CHECK_INTERVAL, DEFAULT_CHECK_INTERVAL)
+        )
+        self.known_hosts = hass.config.path(KNOWN_HOSTS_FILE)
+
+        self._active_host: str | None = None
+        self._manual_server: str | None = None
+        self._active_process: asyncio.subprocess.Process | None = None
+        self._consecutive_failures = 0
+        self._primary_healthy_since: float | None = None
+        self._failover_count = 0
+        self._last_switch: str | None = None
+        self._last_error: str | None = None
+        self._last_error_info: dict[str, str] | None = None
+        self._last_error_signature: str | None = None
+        self._server_error_signatures: dict[str, str] = {}
+        self._switch_count = 0
+        self._forward_stderr_tasks: dict[int, asyncio.Task[None]] = {}
+        self._forward_stderr_buffers: dict[int, bytearray] = {}
+        self._shutdown = False
+        self._operation_lock = asyncio.Lock()
+        self._outage_tracker = TunnelOutageTracker(threshold_seconds=600)
+        # Candidate host keys stay in memory until a user verifies the fingerprints
+        # out of band and explicitly presses the per-VPS confirmation button.
+        self._pending_host_keys: dict[str, dict[str, Any]] = {}
+
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name="HA Telegram SOCKS5 Tunnel",
+            update_interval=timedelta(seconds=self.check_interval),
+        )
+
+    def _ssh_args(self, host: str, dynamic_forward: str) -> list[str]:
+        """Build an SSH command using persistent TOFU host-key verification."""
+        return [
+            "ssh",
+            "-N",
+            "-D",
+            dynamic_forward,
+            "-i",
+            self.private_key,
+            "-p",
+            str(self.ssh_port),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts}",
+            "-o",
+            "GlobalKnownHostsFile=/dev/null",
+            "-o",
+            f"ConnectTimeout={SSH_CONNECT_TIMEOUT}",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=2",
+            "-o",
+            "TCPKeepAlive=yes",
+            f"{self.username}@{host}",
+        ]
+
+    async def _prepare_known_hosts(self) -> None:
+        """Create a dedicated persistent known_hosts file with safe permissions."""
+        path = Path(self.known_hosts)
+        await self.hass.async_add_executor_job(path.parent.mkdir, 0o700, True, True)
+        if not path.exists():
+            await self.hass.async_add_executor_job(path.touch, 0o600, True)
+        await self.hass.async_add_executor_job(path.chmod, 0o600)
+
+    async def _start_forward(
+        self, host: str, bind_host: str, port: int
+    ) -> asyncio.subprocess.Process:
+        """Start an SSH dynamic forward and continuously drain its stderr."""
+        process = await asyncio.create_subprocess_exec(
+            *self._ssh_args(host, f"{bind_host}:{port}"),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        key = id(process)
+        buffer = bytearray()
+        self._forward_stderr_buffers[key] = buffer
+        self._forward_stderr_tasks[key] = asyncio.create_task(
+            self._capture_forward_stderr(process, buffer)
+        )
+        return process
+
+    async def _capture_forward_stderr(
+        self, process: asyncio.subprocess.Process, buffer: bytearray
+    ) -> None:
+        """Drain SSH stderr while retaining only its most recent 8 KiB."""
+        if process.stderr is None:
+            return
+        try:
+            while chunk := await process.stderr.read(1024):
+                buffer.extend(chunk)
+                if len(buffer) > 8192:
+                    del buffer[:-8192]
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001 - stderr reader is best-effort
+            _LOGGER.debug("Could not read SSH stderr for pid %s: %s", process.pid, err)
+
+    async def _forward_stderr_text(
+        self, process: asyncio.subprocess.Process
+    ) -> str:
+        """Wait for the stderr reader and return captured diagnostic text."""
+        key = id(process)
+        task = self._forward_stderr_tasks.get(key)
+        if task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=2)
+            except TimeoutError:
+                _LOGGER.debug(
+                    "Timed out waiting for SSH stderr reader for pid %s", process.pid
+                )
+            except Exception as err:  # noqa: BLE001 - stderr reader is best-effort
+                _LOGGER.debug(
+                    "SSH stderr reader failed for pid %s: %s", process.pid, err
+                )
+        return self._forward_stderr_buffers.get(key, bytearray()).decode(
+            "utf-8", errors="replace"
+        ).strip()
+
+    def _set_last_error(self, info: dict[str, str]) -> None:
+        """Store structured diagnostics and log only new error signatures."""
+        self._last_error_info = info
+        self._last_error = format_error(info)
+        signature = "|".join(
+            (
+                info.get("code", ""),
+                info.get("message", ""),
+                info.get("technical_detail", ""),
+            )
+        )
+        if signature != self._last_error_signature:
+            _LOGGER.warning(
+                "Tunnel problem [%s]: %s Suggested action: %s Technical detail: %s",
+                info.get("code", "unknown"),
+                info.get("message", "Неизвестная ошибка"),
+                info.get("suggestion", "Проверь журнал Home Assistant."),
+                info.get("technical_detail", ""),
+            )
+        self._last_error_signature = signature
+
+    def _clear_last_error(self) -> None:
+        """Clear the current incident after a successful end-to-end probe."""
+        if self._last_error_signature is not None:
+            _LOGGER.info("Telegram SOCKS5 tunnel connectivity recovered")
+        self._last_error = None
+        self._last_error_info = None
+        self._last_error_signature = None
+
+    def has_pending_host_key(self, host: str) -> bool:
+        """Return whether this VPS has an unconfirmed candidate host key."""
+        return host in self._pending_host_keys
+
+    def _host_key_notification_id(self, host: str) -> str:
+        """Build a stable notification ID from the configured VPS position."""
+        return f"host_key_{self.entry.entry_id}_{self.servers.index(host) + 1}"
+
+    def _publish_host_key_pending(
+        self,
+        host: str,
+        fingerprints: list[str],
+        note: str | None = None,
+    ) -> None:
+        """Show fingerprints and require an independent, explicit user check."""
+        index = self.servers.index(host)
+        role = "Основной VPS" if index == 0 else f"Резервный VPS №{index}"
+        fingerprint_lines = "\n".join(f"- `{item}`" for item in fingerprints)
+        prefix = f"{note}\n\n" if note else ""
+        message = (
+            f"{prefix}Для **{role} — `{host}`** обнаружено несовпадение SSH host key.\n\n"
+            "Интеграция **не приняла новый ключ** и не меняла файл known_hosts. "
+            "Подключение к этому VPS остаётся заблокированным.\n\n"
+            "**Отпечатки, полученные через ssh-keyscan:**\n"
+            f"{fingerprint_lines}\n\n"
+            "**Сверь их по независимому каналу** — через веб-консоль провайдера "
+            "или консоль самого VPS, не через этот SSH-туннель. Выполни на VPS:\n\n"
+            "```sh\n"
+            'for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && ssh-keygen -lf "$f"; done\n'
+            "```\n\n"
+            "Сравни fingerprint каждого типа ключа. Если отпечатки полностью совпадают, "
+            f"нажми кнопку **«Подтвердить проверенный SSH-ключ: {host}»**. "
+            "Перед заменой интеграция повторно просканирует VPS и проверит, что отпечатки "
+            "не изменились. Будет сохранена резервная копия только файла "
+            f"`{KNOWN_HOSTS_FILE}`; known_hosts SSH add-on не затрагивается."
+        )
+        self._publish_notification(
+            "host_key_verification_required",
+            "Требуется проверка SSH-ключа VPS",
+            message,
+            self._host_key_notification_id(host),
+            host=host,
+            fingerprints=fingerprints,
+            server_role=role,
+        )
+
+    async def _handle_host_key_mismatch(self, host: str, detail: str | None) -> None:
+        """Collect candidate fingerprints without trusting or installing the keys."""
+        if (
+            self._shutdown
+            or host not in self.servers
+            or not is_host_key_changed_error(detail)
+        ):
+            return
+        try:
+            keys, fingerprints = await self.hass.async_add_executor_job(
+                scan_host_keys, host, self.ssh_port
+            )
+        except HostKeyScanError as err:
+            self._pending_host_keys.pop(host, None)
+            self._publish_notification(
+                "host_key_scan_failed",
+                "Не удалось получить новый SSH fingerprint",
+                f"Для VPS `{host}` обнаружено несовпадение SSH host key, "
+                "но получить новый fingerprint не удалось. Старый known_hosts "
+                f"не изменён. Причина: `{err}`. Проверь доступность SSH-порта.",
+                self._host_key_notification_id(host),
+                host=host,
+                scan_error=str(err),
+            )
+            return
+
+        previous = self._pending_host_keys.get(host)
+        self._pending_host_keys[host] = {
+            "keys": keys,
+            "fingerprints": fingerprints,
+        }
+        if previous and previous.get("fingerprints") == fingerprints:
+            return
+        self._publish_host_key_pending(host, fingerprints)
+
+    async def _ssh_auth_probe(self, host: str) -> tuple[bool, str | None]:
+        """Verify key-based SSH authentication with a harmless remote true command."""
+        process: asyncio.subprocess.Process | None = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "ssh",
+                "-T",
+                "-i",
+                self.private_key,
+                "-p",
+                str(self.ssh_port),
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                "-o",
+                f"UserKnownHostsFile={self.known_hosts}",
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                f"ConnectTimeout={SSH_CONNECT_TIMEOUT}",
+                f"{self.username}@{host}",
+                "true",
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _stdout, stderr = await asyncio.wait_for(
+                process.communicate(), timeout=SSH_CONNECT_TIMEOUT + 5
+            )
+            if process.returncode == 0:
+                return True, None
+            detail = stderr.decode("utf-8", errors="replace").strip()
+            return False, detail[-800:] or "SSH authentication failed"
+        except TimeoutError:
+            await self._stop_process(process)
+            return False, "SSH authentication timed out"
+        except (OSError, subprocess.SubprocessError) as err:
+            await self._stop_process(process)
+            return False, f"{type(err).__name__}: {err}"
+
+    async def _wait_for_listener(
+        self,
+        process: asyncio.subprocess.Process,
+        bind_host: str,
+        port: int,
+        timeout: float = 10.0,
+    ) -> tuple[bool, str | None]:
+        """Wait until this SSH process has successfully opened its SOCKS listener."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if process.returncode is not None:
+                await process.wait()
+                message = await self._forward_stderr_text(process)
+                return (
+                    False,
+                    message[-800:] or "SSH process exited before opening SOCKS",
+                )
+            try:
+                _reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(bind_host, port), timeout=0.4
+                )
+                writer.close()
+                await writer.wait_closed()
+                return True, None
+            except (OSError, TimeoutError):
+                await asyncio.sleep(0.15)
+        return False, "Timed out waiting for the local SOCKS5 listener"
+
+    async def _stop_process(
+        self, process: asyncio.subprocess.Process | None
+    ) -> None:
+        """Stop a managed SSH process without touching unrelated processes."""
+        if process is None:
+            return
+        key = id(process)
+        has_stderr_reader = key in self._forward_stderr_tasks
+        if process.returncode is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+        try:
+            await asyncio.wait_for(process.wait(), timeout=4)
+        except TimeoutError:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+            await process.wait()
+        if has_stderr_reader:
+            task = self._forward_stderr_tasks.get(key)
+            if task is not None:
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), timeout=3)
+                except TimeoutError:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            self._forward_stderr_tasks.pop(key, None)
+            self._forward_stderr_buffers.pop(key, None)
+        else:
+            await process.communicate()
+
+    async def _telegram_probe(self, host: str, port: int) -> tuple[bool, str]:
+        """Run the blocking SOCKS5/TLS probe outside the event loop."""
+        return await self.hass.async_add_executor_job(
+            _probe_telegram_via_socks, host, port
+        )
+
+    async def _probe_server(self, host: str, index: int) -> dict[str, Any]:
+        """Test SSH authentication and Telegram access through a temporary tunnel."""
+        started_at = time.perf_counter()
+        label = "Основной" if index == 0 else f"Резервный №{index}"
+        process: asyncio.subprocess.Process | None = None
+        result: dict[str, Any] = {
+            "host": host,
+            "label": label,
+            "priority": index + 1,
+            "ssh": False,
+            "telegram": False,
+            "state": "ssh_unreachable",
+            "detail": None,
+            "error_code": None,
+            "suggestion": None,
+            "technical_detail": None,
+            "telegram_probe_duration_ms": None,
+            "check_duration_ms": None,
+        }
+        try:
+            probe_port = _free_local_port()
+            ssh_ok, ssh_detail = await self._ssh_auth_probe(host)
+            if not ssh_ok:
+                await self._handle_host_key_mismatch(host, ssh_detail)
+                diagnostic = diagnose_ssh_error(ssh_detail)
+                result.update(
+                    state=diagnostic["code"],
+                    detail=diagnostic["message"],
+                    error_code=diagnostic["code"],
+                    suggestion=diagnostic["suggestion"],
+                    technical_detail=diagnostic["technical_detail"],
+                )
+                return result
+            result["ssh"] = True
+
+            process = await self._start_forward(host, "127.0.0.1", probe_port)
+            ready, error = await self._wait_for_listener(
+                process, "127.0.0.1", probe_port
+            )
+            if not ready:
+                await self._handle_host_key_mismatch(host, error)
+                result["state"] = "socks_failed"
+                diagnostic = diagnose_ssh_error(
+                    error or "SSH SOCKS forwarding failed"
+                )
+                result.update(
+                    state=diagnostic["code"],
+                    detail=diagnostic["message"],
+                    error_code=diagnostic["code"],
+                    suggestion=diagnostic["suggestion"],
+                    technical_detail=diagnostic["technical_detail"],
+                )
+                return result
+
+            probe_started = time.perf_counter()
+            telegram_ok, detail = await self._telegram_probe(
+                "127.0.0.1", probe_port
+            )
+            result["telegram_probe_duration_ms"] = round(
+                (time.perf_counter() - probe_started) * 1000, 1
+            )
+            result["telegram"] = telegram_ok
+            result["state"] = (
+                "telegram_available" if telegram_ok else "telegram_unreachable"
+            )
+            if telegram_ok:
+                result["detail"] = detail
+            else:
+                diagnostic = diagnose_telegram_error(detail)
+                result.update(
+                    state=diagnostic["code"],
+                    detail=diagnostic["message"],
+                    error_code=diagnostic["code"],
+                    suggestion=diagnostic["suggestion"],
+                    technical_detail=diagnostic["technical_detail"],
+                )
+            return result
+        except (OSError, subprocess.SubprocessError) as err:
+            result["state"] = "socks_failed" if result["ssh"] else "ssh_unreachable"
+            diagnostic = diagnose_ssh_error(f"{type(err).__name__}: {err}")
+            result.update(
+                state=diagnostic["code"],
+                detail=diagnostic["message"],
+                error_code=diagnostic["code"],
+                suggestion=diagnostic["suggestion"],
+                technical_detail=diagnostic["technical_detail"],
+            )
+            return result
+        finally:
+            await self._stop_process(process)
+            result["check_duration_ms"] = round(
+                (time.perf_counter() - started_at) * 1000, 1
+            )
+
+    async def _check_active(self, host: str, index: int) -> dict[str, Any]:
+        """Check the persistent tunnel without disturbing its SOCKS listener."""
+        started_at = time.perf_counter()
+        label = "Основной" if index == 0 else f"Резервный №{index}"
+        process_alive = (
+            self._active_process is not None
+            and self._active_process.returncode is None
+        )
+        result: dict[str, Any] = {
+            "host": host,
+            "label": label,
+            "priority": index + 1,
+            "ssh": process_alive,
+            "telegram": False,
+            "state": "ssh_unreachable",
+            "detail": None,
+            "error_code": None,
+            "suggestion": None,
+            "technical_detail": None,
+            "telegram_probe_duration_ms": None,
+            "check_duration_ms": None,
+        }
+        if not process_alive:
+            diagnostic = {
+                "code": "ssh_process_stopped",
+                "message": "Управляемый SSH-процесс туннеля остановился.",
+                "suggestion": "Проверь журнал Home Assistant и техническую ошибку SSH. Интеграция попробует восстановить соединение автоматически.",
+                "technical_detail": "Managed SSH tunnel process is not running",
+            }
+            result.update(
+                state=diagnostic["code"],
+                detail=diagnostic["message"],
+                error_code=diagnostic["code"],
+                suggestion=diagnostic["suggestion"],
+                technical_detail=diagnostic["technical_detail"],
+            )
+            result["check_duration_ms"] = round(
+                (time.perf_counter() - started_at) * 1000, 1
+            )
+            return result
+        probe_started = time.perf_counter()
+        telegram_ok, detail = await self._telegram_probe(
+            self.socks_host, self.socks_port
+        )
+        result["telegram_probe_duration_ms"] = round(
+            (time.perf_counter() - probe_started) * 1000, 1
+        )
+        result["check_duration_ms"] = round(
+            (time.perf_counter() - started_at) * 1000, 1
+        )
+        result["telegram"] = telegram_ok
+        result["state"] = (
+            "telegram_available" if telegram_ok else "telegram_unreachable"
+        )
+        if telegram_ok:
+            result["detail"] = detail
+        else:
+            diagnostic = diagnose_telegram_error(detail)
+            result.update(
+                state=diagnostic["code"],
+                detail=diagnostic["message"],
+                error_code=diagnostic["code"],
+                suggestion=diagnostic["suggestion"],
+                technical_detail=diagnostic["technical_detail"],
+            )
+        return result
+
+    async def _start_active(self, host: str) -> bool:
+        """Start and verify the fixed SOCKS endpoint used by clients."""
+        if self._shutdown:
+            return False
+
+        process: asyncio.subprocess.Process | None = None
+        try:
+            await self.hass.async_add_executor_job(
+                _assert_local_port_free, self.socks_host, self.socks_port
+            )
+            process = await self._start_forward(
+                host, self.socks_host, self.socks_port
+            )
+            ready, error = await self._wait_for_listener(
+                process, self.socks_host, self.socks_port
+            )
+            if not ready:
+                await self._handle_host_key_mismatch(host, error)
+                self._set_last_error(
+                    diagnose_ssh_error(error or "SSH SOCKS forwarding failed")
+                )
+                await self._stop_process(process)
+                return False
+
+            telegram_ok, detail = await self._telegram_probe(
+                self.socks_host, self.socks_port
+            )
+            if not telegram_ok:
+                self._set_last_error(diagnose_telegram_error(detail))
+                await self._stop_process(process)
+                return False
+
+            self._active_process = process
+            self._active_host = host
+            self._clear_last_error()
+            _LOGGER.info(
+                "SSH SOCKS5 tunnel active on %s:%s via VPS %s",
+                self.socks_host,
+                self.socks_port,
+                host,
+            )
+            return True
+
+        except (OSError, subprocess.SubprocessError) as err:
+            await self._handle_host_key_mismatch(host, f"{type(err).__name__}: {err}")
+            diagnostic = diagnose_ssh_error(f"{type(err).__name__}: {err}")
+            self._set_last_error(diagnostic)
+            _LOGGER.error(
+                "Could not start the fixed SOCKS5 endpoint %s:%s via VPS %s: %s (%s)",
+                self.socks_host,
+                self.socks_port,
+                host,
+                diagnostic["message"],
+                diagnostic["technical_detail"],
+            )
+            await self._stop_process(process)
+            return False
+
+    async def _stop_active(self) -> None:
+        """Stop only the SSH process started by this coordinator."""
+        process = self._active_process
+        self._active_process = None
+        self._active_host = None
+        await self._stop_process(process)
+
+    async def _switch_to(self, host: str, reason: str = "automatic") -> bool:
+        """Switch the persistent endpoint, restoring the previous VPS on failure."""
+        previous_host = self._active_host
+        if (
+            previous_host == host
+            and self._active_process
+            and self._active_process.returncode is None
+        ):
+            return True
+        await self._stop_active()
+        if await self._start_active(host):
+            if previous_host is not None and previous_host != host:
+                self._switch_count += 1
+                if self.servers and host != self.servers[0]:
+                    self._failover_count += 1
+                self._last_switch = datetime.now(UTC).isoformat()
+            self._consecutive_failures = 0
+            self._primary_healthy_since = None
+            _LOGGER.warning("Active Telegram tunnel switched to VPS %s", host)
+            if previous_host is not None and previous_host != host:
+                self._publish_notification(
+                    "vps_switched",
+                    "Переключение VPS",
+                    f"Туннель переключён с {previous_host} на {host}. "
+                    f"Причина: {'ручное переключение' if reason == 'manual' else 'автоматический выбор'}.",
+                    f"switch_{self.entry.entry_id}",
+                    active_server=host,
+                    previous_server=previous_host,
+                )
+            return True
+        if previous_host is not None:
+            _LOGGER.error(
+                "Could not activate VPS %s; trying to restore %s",
+                host,
+                previous_host,
+            )
+            await self._start_active(previous_host)
+        return False
+
+    def _publish_notification(
+        self,
+        event_type: str,
+        title: str,
+        message: str,
+        notification_id: str,
+        **extra: Any,
+    ) -> None:
+        """Create/update one persistent HA notification and fire an automation event."""
+        try:
+            persistent_notification.async_create(
+                self.hass,
+                message,
+                title=title,
+                notification_id=f"{DOMAIN}_{notification_id}",
+            )
+        except Exception as err:  # noqa: BLE001 - notifications must not break tunnel checks
+            _LOGGER.warning("Could not create persistent tunnel notification: %s", err)
+        self.hass.bus.async_fire(
+            f"{DOMAIN}_notification",
+            {
+                "type": event_type,
+                "title": title,
+                "message": message,
+                "entry_id": self.entry.entry_id,
+                "active_server": self._active_host,
+                **extra,
+            },
+        )
+
+    async def _update_outage_notification(self, telegram_available: bool) -> None:
+        """Notify only after a sustained full tunnel outage, then once on recovery."""
+        event = self._outage_tracker.update(telegram_available, time.monotonic())
+        outage_id = f"{DOMAIN}_outage_{self.entry.entry_id}"
+        if telegram_available:
+            persistent_notification.async_dismiss(self.hass, outage_id)
+        if event == "outage":
+            reason = self._last_error or "Причина пока не определена."
+            suggestion = (
+                self._last_error_info.get("suggestion", "Проверь настройки VPS.")
+                if self._last_error_info
+                else "Проверь состояние VPS и журнал Home Assistant."
+            )
+            message = (
+                "Telegram API через SOCKS5 недоступен более 10 минут.\n\n"
+                f"Активный VPS: {self._active_host or 'не выбран'}.\n"
+                f"Причина: {reason}\n"
+                f"Что проверить: {suggestion}"
+            )
+            self._publish_notification(
+                "outage",
+                "Туннель Telegram недоступен",
+                message,
+                f"outage_{self.entry.entry_id}",
+            )
+        elif event == "recovered":
+            message = (
+                "Доступ к Telegram API через SOCKS5 восстановлен.\n"
+                f"Активный VPS: {self._active_host or 'не выбран'}."
+            )
+            self._publish_notification(
+                "recovered",
+                "Туннель Telegram восстановлен",
+                message,
+                f"recovered_{self.entry.entry_id}",
+            )
+
+    async def async_confirm_host_key(self, host: str) -> bool:
+        """Install a user-verified host key, back up known_hosts, and retry the VPS."""
+        if host not in self.servers:
+            return False
+
+        should_refresh = False
+        recovered = False
+        async with self._operation_lock:
+            if self._shutdown:
+                return False
+            pending = self._pending_host_keys.get(host)
+            if pending is None:
+                _LOGGER.warning(
+                    "Host-key confirmation ignored for %s: no candidate is pending",
+                    host,
+                )
+                return False
+
+            should_refresh = True
+            try:
+                fresh_keys, fresh_fingerprints = await self.hass.async_add_executor_job(
+                    scan_host_keys, host, self.ssh_port
+                )
+            except HostKeyScanError as err:
+                self._pending_host_keys.pop(host, None)
+                self._publish_notification(
+                    "host_key_scan_failed",
+                    "Не удалось повторно проверить SSH fingerprint",
+                    f"Перед подтверждением ключ VPS `{host}` не удалось повторно "
+                    f"просканировать. Ничего не изменено. Причина: `{err}`. "
+                    "Проверь доступность SSH-порта и дождись новой проверки.",
+                    self._host_key_notification_id(host),
+                    host=host,
+                    scan_error=str(err),
+                )
+            else:
+                if sorted(fresh_fingerprints) != sorted(pending["fingerprints"]):
+                    self._pending_host_keys[host] = {
+                        "keys": fresh_keys,
+                        "fingerprints": fresh_fingerprints,
+                    }
+                    self._publish_host_key_pending(
+                        host,
+                        fresh_fingerprints,
+                        note=(
+                            "Отпечатки изменились после показа уведомления. "
+                            "Старое подтверждение отменено; проверь новые значения."
+                        ),
+                    )
+                else:
+                    try:
+                        backup_path = await self.hass.async_add_executor_job(
+                            replace_host_keys,
+                            self.known_hosts,
+                            host,
+                            self.ssh_port,
+                            fresh_keys,
+                        )
+                    except (HostKeyUpdateError, OSError) as err:
+                        self._publish_notification(
+                            "host_key_update_failed",
+                            "Не удалось обновить SSH known_hosts",
+                            f"Новый ключ VPS `{host}` подтверждён повторным сканированием, "
+                            f"но безопасно обновить файл не удалось: `{err}`. "
+                            "Исходный known_hosts не заменён.",
+                            self._host_key_notification_id(host),
+                            host=host,
+                            update_error=str(err),
+                        )
+                    else:
+                        self._pending_host_keys.pop(host, None)
+                        notification_id = self._host_key_notification_id(host)
+                        persistent_notification.async_dismiss(
+                            self.hass, f"{DOMAIN}_{notification_id}"
+                        )
+                        backup_message = (
+                            f"Резервная копия: `{backup_path}`."
+                            if backup_path
+                            else "Предыдущий файл отсутствовал; резервная копия не требовалась."
+                        )
+                        self._publish_notification(
+                            "host_key_updated",
+                            "SSH-ключ VPS подтверждён и сохранён",
+                            f"Для VPS `{host}` подтверждённый ключ записан только в "
+                            f"`{self.known_hosts}`. {backup_message} "
+                            "Интеграция повторно проверяет SSH и доступность Telegram.",
+                            f"host_key_updated_{self.entry.entry_id}_{self.servers.index(host) + 1}",
+                            host=host,
+                            backup_path=backup_path,
+                            fingerprints=fresh_fingerprints,
+                        )
+                        if self._active_host == host:
+                            await self._stop_active()
+                            recovered = await self._start_active(host)
+                        else:
+                            probe = await self._probe_server(
+                                host, self.servers.index(host)
+                            )
+                            recovered = bool(probe.get("telegram"))
+
+        if should_refresh and not self._shutdown:
+            await self.async_request_refresh()
+        return recovered
+
+    async def async_check_now(self) -> None:
+        """Run all VPS health checks immediately."""
+        if not self._shutdown:
+            await self.async_request_refresh()
+
+    async def async_switch_to(self, host: str) -> bool:
+        """Manually switch to a configured VPS after checking it end to end."""
+        if host not in self.servers:
+            _LOGGER.warning("Manual VPS switch rejected: %s is not configured", host)
+            return False
+        async with self._operation_lock:
+            if self._shutdown:
+                return False
+            if (
+                host == self._active_host
+                and self._active_process is not None
+                and self._active_process.returncode is None
+            ):
+                switched = True
+            else:
+                probe = await self._probe_server(host, self.servers.index(host))
+                if not probe["telegram"]:
+                    _LOGGER.warning(
+                        "Manual switch to VPS %s was not performed: %s (%s)",
+                        host,
+                        probe.get("detail"),
+                        probe.get("technical_detail"),
+                    )
+                    switched = False
+                else:
+                    switched = await self._switch_to(host, reason="manual")
+            if switched:
+                self._manual_server = host
+        await self.async_request_refresh()
+        return switched
+
+    async def async_return_primary(self) -> bool:
+        """Return to automatic mode and prefer the first configured VPS."""
+        if not self.servers:
+            return False
+        primary = self.servers[0]
+        async with self._operation_lock:
+            if self._shutdown:
+                return False
+            self._manual_server = None
+            if (
+                primary == self._active_host
+                and self._active_process is not None
+                and self._active_process.returncode is None
+            ):
+                switched = True
+            else:
+                probe = await self._probe_server(primary, 0)
+                if probe["telegram"]:
+                    switched = await self._switch_to(primary, reason="manual")
+                else:
+                    _LOGGER.warning(
+                        "Primary VPS %s is not healthy yet; automatic selection remains enabled",
+                        primary,
+                    )
+                    switched = False
+        await self.async_request_refresh()
+        return switched
+
+    async def async_restart_tunnel(self) -> bool:
+        """Restart only the SSH process owned by this integration."""
+        async with self._operation_lock:
+            if self._shutdown:
+                return False
+            target = self._active_host or (self.servers[0] if self.servers else None)
+            await self._stop_active()
+            restarted = bool(target and await self._start_active(target))
+        await self.async_request_refresh()
+        return restarted
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Serialize background checks with manual tunnel-control operations."""
+        async with self._operation_lock:
+            return await self._async_update_data_locked()
+
+    async def _async_update_data_locked(self) -> dict[str, Any]:
+        """Refresh per-VPS status and apply failover/failback decisions."""
+        await self._prepare_known_hosts()
+        initial_active_process = self._active_process
+        statuses: list[dict[str, Any]] = []
+        for index, host in enumerate(self.servers):
+            if (
+                host == self._active_host
+                and self._active_process is not None
+                and self._active_process.returncode is None
+            ):
+                status = await self._check_active(host, index)
+            else:
+                status = await self._probe_server(host, index)
+            statuses.append(status)
+
+        for item in statuses:
+            _LOGGER.debug(
+                "VPS health %s (%s): SSH=%s Telegram=%s state=%s",
+                item["label"],
+                item["host"],
+                item["ssh"],
+                item["telegram"],
+                item["state"],
+            )
+            host = item["host"]
+            error_code = item.get("error_code")
+            if error_code:
+                signature = "|".join(
+                    (
+                        str(error_code),
+                        str(item.get("detail") or ""),
+                        str(item.get("technical_detail") or ""),
+                    )
+                )
+                if self._server_error_signatures.get(host) != signature:
+                    _LOGGER.warning(
+                        "VPS %s (%s) problem [%s]: %s Suggested action: %s Technical detail: %s",
+                        item["label"],
+                        host,
+                        error_code,
+                        item.get("detail"),
+                        item.get("suggestion"),
+                        item.get("technical_detail"),
+                    )
+                self._server_error_signatures[host] = signature
+            elif host in self._server_error_signatures:
+                _LOGGER.info("VPS %s (%s) connectivity recovered", item["label"], host)
+                self._server_error_signatures.pop(host, None)
+
+        status_by_host = {item["host"]: item for item in statuses}
+        now = time.monotonic()
+
+        if self._active_host is None:
+            candidates = statuses
+            if self._manual_server:
+                candidates = sorted(
+                    statuses,
+                    key=lambda item: item["host"] != self._manual_server,
+                )
+            for candidate in candidates:
+                if candidate["telegram"]:
+                    if await self._start_active(candidate["host"]):
+                        break
+        else:
+            preferred_status = status_by_host.get(self._manual_server)
+            if (
+                self._manual_server
+                and preferred_status
+                and preferred_status["telegram"]
+                and self._manual_server != self._active_host
+            ):
+                await self._switch_to(self._manual_server)
+            active_status = status_by_host.get(self._active_host)
+            active_ok = bool(active_status and active_status["telegram"])
+            process_alive = (
+                self._active_process is not None
+                and self._active_process.returncode is None
+            )
+            if not process_alive and active_ok:
+                await self._switch_to(self._active_host)
+                process_alive = (
+                    self._active_process is not None
+                    and self._active_process.returncode is None
+                )
+                active_ok = process_alive
+            primary_ok = bool(statuses and statuses[0]["telegram"])
+
+            if active_ok:
+                self._consecutive_failures = 0
+                if (
+                    self._manual_server is None
+                    and self._active_host != self.servers[0]
+                    and primary_ok
+                ):
+                    if self._primary_healthy_since is None:
+                        self._primary_healthy_since = now
+                    elif now - self._primary_healthy_since >= FAILBACK_STABLE_SECONDS:
+                        await self._switch_to(self.servers[0])
+                else:
+                    self._primary_healthy_since = None
+            else:
+                self._primary_healthy_since = None
+                self._consecutive_failures += 1
+                if self._consecutive_failures >= FAILOVER_FAILURES:
+                    candidate = next(
+                        (
+                            item["host"]
+                            for item in statuses
+                            if item["telegram"] and item["host"] != self._active_host
+                        ),
+                        None,
+                    )
+                    if candidate:
+                        await self._switch_to(candidate)
+                    elif (
+                        self._active_process is not None
+                        and self._active_process.returncode is not None
+                    ):
+                        await self._stop_active()
+
+        active_process_running = (
+            self._active_process is not None
+            and self._active_process.returncode is None
+        )
+        active_row = (
+            status_by_host.get(self._active_host) if self._active_host else None
+        )
+        if active_process_running and self._active_host:
+            active_index = self.servers.index(self._active_host)
+            if self._active_process is not initial_active_process or active_row is None:
+                active_row = await self._check_active(self._active_host, active_index)
+                statuses[active_index] = active_row
+
+        for item in statuses:
+            pending = self._pending_host_keys.get(item["host"])
+            item["host_key_update_pending"] = pending is not None
+            item["host_key_fingerprints"] = (
+                list(pending["fingerprints"]) if pending else []
+            )
+
+        telegram_available = bool(
+            active_process_running and active_row and active_row["telegram"]
+        )
+        if telegram_available:
+            tunnel_status = "connected"
+            self._clear_last_error()
+        elif active_row and active_row.get("error_code"):
+            self._set_last_error(
+                {
+                    "code": active_row["error_code"],
+                    "message": active_row.get("detail")
+                    or "Проверка туннеля завершилась ошибкой.",
+                    "suggestion": active_row.get("suggestion")
+                    or "Проверь журнал Home Assistant.",
+                    "technical_detail": active_row.get("technical_detail") or "",
+                }
+            )
+            tunnel_status = "degraded" if active_process_running else "disconnected"
+        elif not active_process_running and active_row is None:
+            failed_server = next(
+                (item for item in statuses if item.get("error_code")), None
+            )
+            if failed_server:
+                self._set_last_error(
+                    {
+                        "code": failed_server["error_code"],
+                        "message": failed_server.get("detail") or "VPS недоступен.",
+                        "suggestion": failed_server.get("suggestion")
+                        or "Проверь настройки VPS.",
+                        "technical_detail": failed_server.get("technical_detail") or "",
+                    }
+                )
+            tunnel_status = "disconnected"
+        elif active_process_running:
+            tunnel_status = "degraded"
+        else:
+            tunnel_status = "disconnected"
+        await self._update_outage_notification(telegram_available)
+        data = {
+            "status": tunnel_status,
+            "active_server": self._active_host,
+            "manual_server_preference": self._manual_server,
+            "active_label": active_row["label"] if active_row else None,
+            "tunnel_running": active_process_running,
+            "telegram_available": telegram_available,
+            "socks_host": self.socks_host,
+            "socks_port": self.socks_port,
+            "consecutive_failures": self._consecutive_failures,
+            "failover_count": self._failover_count,
+            "switch_count": self._switch_count,
+            "last_switch": self._last_switch,
+            "last_error": self._last_error,
+            "last_error_code": (
+                self._last_error_info.get("code") if self._last_error_info else None
+            ),
+            "last_error_suggestion": (
+                self._last_error_info.get("suggestion")
+                if self._last_error_info
+                else None
+            ),
+            "last_error_detail": (
+                self._last_error_info.get("technical_detail")
+                if self._last_error_info
+                else None
+            ),
+            "last_check": datetime.now().astimezone().isoformat(),
+            "telegram_probe_duration_ms": (
+                active_row.get("telegram_probe_duration_ms") if active_row else None
+            ),
+            "check_duration_ms": round(
+                sum(float(item.get("check_duration_ms") or 0) for item in statuses), 1
+            ),
+            "servers": statuses,
+        }
+        _LOGGER.debug(
+            "Tunnel status=%s active_vps=%s telegram=%s socks=%s:%s",
+            tunnel_status,
+            self._active_host or "none",
+            telegram_available,
+            self.socks_host,
+            self.socks_port,
+        )
+        return data
+
+    async def async_shutdown(self) -> None:
+        """Stop refreshes and the managed SSH child process on unload or HA stop."""
+        if self._shutdown:
+            return
+        self._shutdown = True
+        for host in tuple(self._pending_host_keys):
+            persistent_notification.async_dismiss(
+                self.hass, f"{DOMAIN}_{self._host_key_notification_id(host)}"
+            )
+        self._pending_host_keys.clear()
+        await super().async_shutdown()
+        async with self._operation_lock:
+            await self._stop_active()
+
+    async def async_stop(self) -> None:
+        """Stop the managed SSH tunnel during config-entry unload."""
+        await self.async_shutdown()

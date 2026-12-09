@@ -1,0 +1,260 @@
+"""Unit tests for user-facing input and connection diagnostics."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+DIAGNOSTICS_PATH = (
+    Path(__file__).parents[1]
+    / "custom_components"
+    / "ha_tunnel_manager_telegram"
+    / "diagnostics.py"
+)
+_SPEC = importlib.util.spec_from_file_location("tunnel_diagnostics", DIAGNOSTICS_PATH)
+assert _SPEC is not None and _SPEC.loader is not None
+_DIAGNOSTICS = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = _DIAGNOSTICS
+_SPEC.loader.exec_module(_DIAGNOSTICS)
+
+diagnose_ssh_error = _DIAGNOSTICS.diagnose_ssh_error
+diagnose_telegram_error = _DIAGNOSTICS.diagnose_telegram_error
+format_error = _DIAGNOSTICS.format_error
+validate_private_key_file = _DIAGNOSTICS.validate_private_key_file
+validate_server_address = _DIAGNOSTICS.validate_server_address
+validate_ssh_username = _DIAGNOSTICS.validate_ssh_username
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "192.0.2.15",
+        "2001:db8::15",
+        "[2001:db8::15]",
+        "vpn.example.net",
+        "vps-01.example.net",
+        "сервер.example",
+    ],
+)
+def test_valid_server_addresses(address: str) -> None:
+    assert validate_server_address(address)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "",
+        "192.0.2.1:22",
+        "192.0.2.999",
+        "ssh://192.0.2.1",
+        "root@192.0.2.1",
+        "vpn server.example",
+        "-invalid.example",
+        "https://example.com",
+        "example.com/path",
+    ],
+)
+def test_invalid_server_addresses(address: str) -> None:
+    assert not validate_server_address(address)
+
+
+@pytest.mark.parametrize("username", ["root", "home-assistant", "ha_user", "user.name", "svc$"])
+def test_valid_ssh_usernames(username: str) -> None:
+    assert validate_ssh_username(username)
+
+
+@pytest.mark.parametrize("username", ["", "root@host", "user name", "-user", "user;id"])
+def test_invalid_ssh_usernames(username: str) -> None:
+    assert not validate_ssh_username(username)
+
+
+def test_private_key_must_exist(tmp_path: Path) -> None:
+    assert validate_private_key_file(str(tmp_path / "missing_key")) == "key_not_found"
+
+
+def test_private_key_permissions_must_be_restricted(tmp_path: Path) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("not inspected", encoding="utf-8")
+    key.chmod(0o644)
+    assert validate_private_key_file(str(key)) == "key_permissions"
+
+
+def test_valid_private_key_uses_ssh_keygen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("dummy private key", encoding="utf-8")
+    key.chmod(0o600)
+    monkeypatch.setattr(
+        "tunnel_diagnostics.shutil.which",
+        lambda _name: "/usr/bin/ssh-keygen",
+    )
+    monkeypatch.setattr(
+        "tunnel_diagnostics.subprocess.run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    assert validate_private_key_file(str(key)) is None
+
+
+def test_invalid_private_key_format_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("not a private key", encoding="utf-8")
+    key.chmod(0o600)
+    monkeypatch.setattr(
+        "tunnel_diagnostics.shutil.which",
+        lambda _name: "/usr/bin/ssh-keygen",
+    )
+    monkeypatch.setattr(
+        "tunnel_diagnostics.subprocess.run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="Load key: invalid format"
+        ),
+    )
+    assert validate_private_key_file(str(key)) == "key_invalid_format"
+
+
+def test_encrypted_private_key_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("encrypted key", encoding="utf-8")
+    key.chmod(0o600)
+    monkeypatch.setattr(
+        "tunnel_diagnostics.shutil.which",
+        lambda _name: "/usr/bin/ssh-keygen",
+    )
+    monkeypatch.setattr(
+        "tunnel_diagnostics.subprocess.run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="incorrect passphrase supplied"
+        ),
+    )
+    assert validate_private_key_file(str(key)) == "key_passphrase_required"
+
+
+def test_known_hosts_permissions_are_not_misreported_as_auth_failure() -> None:
+    result = diagnose_ssh_error(
+        "Could not open UserKnownHostsFile /config/known_hosts: Permission denied"
+    )
+    assert result["code"] == "ssh_known_hosts_not_writable"
+
+
+def test_ssh_auth_error_names_user_or_key_problem() -> None:
+    result = diagnose_ssh_error("root@192.0.2.1: Permission denied (publickey).")
+    assert result["code"] == "ssh_auth_failed"
+    assert "пользователя или ключ" in result["message"]
+    assert "authorized_keys" in result["suggestion"]
+
+
+def test_ssh_dns_typo_is_specific() -> None:
+    result = diagnose_ssh_error(
+        "ssh: Could not resolve hostname vsp.example: Name or service not known"
+    )
+    assert result["code"] == "ssh_dns_failed"
+    assert "DNS" in result["suggestion"]
+
+
+def test_changed_host_key_is_security_error() -> None:
+    result = diagnose_ssh_error(
+        "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!"
+    )
+    assert result["code"] == "ssh_host_key_changed"
+    assert "безопасности" in result["message"]
+
+
+def test_private_key_format_error_is_specific() -> None:
+    result = diagnose_ssh_error("Load key \"/config/key\": error in libcrypto")
+    assert result["code"] == "ssh_key_invalid_format"
+
+
+def test_local_socks_port_conflict_is_specific() -> None:
+    result = diagnose_ssh_error(
+        "Configured SOCKS endpoint 127.0.0.1:1081 is already in use"
+    )
+    assert result["code"] == "socks_port_in_use"
+
+
+def test_ssh_connection_refused_is_specific() -> None:
+    result = diagnose_ssh_error("ssh: connect to host 192.0.2.1 port 22: Connection refused")
+    assert result["code"] == "ssh_connection_refused"
+
+
+def test_local_socks_listener_refused_is_not_misreported_as_telegram_refused() -> None:
+    result = diagnose_telegram_error(
+        "Local SOCKS5 listener connection refused: [Errno 111] Connection refused"
+    )
+    assert result["code"] == "socks_listener_unavailable"
+
+
+def test_telegram_tls_certificate_error_is_specific() -> None:
+    result = diagnose_telegram_error(
+        "TLS certificate verification failed: certificate verify failed"
+    )
+    assert result["code"] == "telegram_tls_certificate_error"
+    assert "не отключает" in result["suggestion"]
+
+
+def test_telegram_host_unreachable_is_specific() -> None:
+    result = diagnose_telegram_error(
+        "SOCKS5 connect rejected: host unreachable (reply code 4)"
+    )
+    assert result["code"] == "telegram_host_unreachable"
+
+
+def test_unknown_ssh_error_keeps_original_detail() -> None:
+    result = diagnose_ssh_error("unusual OpenSSH failure text")
+    assert result["code"] == "ssh_error_unknown"
+    assert result["technical_detail"] == "unusual OpenSSH failure text"
+    assert "unusual OpenSSH failure text" not in format_error(result)
+
+
+def test_key_validation_timeout_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = tmp_path / "id_ed25519"
+    key.write_text("dummy", encoding="utf-8")
+    key.chmod(0o600)
+    monkeypatch.setattr(
+        "tunnel_diagnostics.shutil.which",
+        lambda _name: "/usr/bin/ssh-keygen",
+    )
+
+    def raise_timeout(*_args: object, **_kwargs: object) -> None:
+        raise subprocess.TimeoutExpired("ssh-keygen", 8)
+
+    monkeypatch.setattr(
+        "tunnel_diagnostics.subprocess.run",
+        raise_timeout,
+    )
+    assert validate_private_key_file(str(key)) == "key_validation_timeout"
+
+
+def test_error_summary_is_short_and_does_not_duplicate_suggestion() -> None:
+    result = {
+        "message": "Ошибка подключения",
+        "suggestion": "Проверь адрес и порт",
+        "technical_detail": "Connection timed out",
+    }
+    assert format_error(result) == "Ошибка подключения"
+    assert len(format_error({"message": "x" * 500})) <= 240
+
+
+def test_ssh_missing_key_file_is_not_confused_with_authentication() -> None:
+    result = diagnose_ssh_error(
+        "Warning: Identity file /config/ssh/id_ed25519 not accessible: No such file or directory."
+    )
+    assert result["code"] == "ssh_key_missing"
+
+
+def test_ssh_unreadable_key_file_has_a_specific_diagnosis() -> None:
+    result = diagnose_ssh_error(
+        "Warning: Identity file /config/ssh/id_ed25519 not accessible: Permission denied"
+    )
+    assert result["code"] == "ssh_key_not_readable"

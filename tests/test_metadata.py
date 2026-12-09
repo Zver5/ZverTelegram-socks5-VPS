@@ -1,0 +1,214 @@
+"""Tests for Home Assistant integration metadata and translations."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).parents[1]
+INTEGRATION = ROOT / "custom_components" / "ha_tunnel_manager_telegram"
+
+
+def _key_tree(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _key_tree(child) for key, child in value.items()}
+    if isinstance(value, list):
+        return [_key_tree(child) for child in value]
+    return None
+
+
+def test_english_source_matches_english_translation() -> None:
+    source = json.loads((INTEGRATION / "strings.json").read_text(encoding="utf-8"))
+    english = json.loads(
+        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
+    )
+    assert source == english
+
+
+def test_russian_translation_has_the_same_keys() -> None:
+    english = json.loads(
+        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
+    )
+    russian = json.loads(
+        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
+    )
+    assert _key_tree(english) == _key_tree(russian)
+
+
+def test_manifest_and_hacs_metadata_match_integration_name() -> None:
+    manifest = json.loads((INTEGRATION / "manifest.json").read_text(encoding="utf-8"))
+    hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
+    assert manifest["domain"] == "ha_tunnel_manager_telegram"
+    assert manifest["name"] == hacs["name"]
+    assert manifest["version"] == "0.4.0"
+    assert manifest["issue_tracker"].endswith("/issues")
+
+
+def test_dedicated_error_sensor_is_present_in_both_languages() -> None:
+    english = json.loads(
+        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
+    )
+    russian = json.loads(
+        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
+    )
+    assert english["entity"]["sensor"]["error"]["name"] == "Last tunnel error"
+    assert russian["entity"]["sensor"]["error"]["name"] == "Последняя ошибка туннеля"
+
+
+def test_existing_socks_port_remains_reserved() -> None:
+    constants = (INTEGRATION / "const.py").read_text(encoding="utf-8")
+    setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
+    flow = (INTEGRATION / "config_flow.py").read_text(encoding="utf-8")
+    assert "DEFAULT_SOCKS_PORT = 1081" in constants
+    assert "socks_port == 1080" in setup
+    assert "== 1080" in flow
+
+
+def test_new_installation_does_not_contain_user_specific_vps_or_key_path() -> None:
+    constants = (INTEGRATION / "const.py").read_text(encoding="utf-8")
+    assert 'DEFAULT_SERVERS = ""' in constants
+    assert 'DEFAULT_PRIVATE_KEY = ""' in constants
+
+
+def test_display_name_can_change_without_changing_integration_domain() -> None:
+    manifest = json.loads((INTEGRATION / "manifest.json").read_text(encoding="utf-8"))
+    setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
+    assert manifest["domain"] == "ha_tunnel_manager_telegram"
+    assert 'title="HA Telegram SOCKS5 Tunnel"' in setup
+
+
+def test_per_vps_sensor_uses_configured_host_and_role_placeholders() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert '"host": host' in sensor
+    assert '"number": str(index)' in sensor
+    assert '"server_primary" if index == 0 else "server_backup"' in sensor
+
+
+def test_all_vps_state_codes_have_russian_and_english_translations() -> None:
+    russian = json.loads(
+        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
+    )
+    english = json.loads(
+        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
+    )
+    ru_states = russian["entity"]["sensor"]["server"]["state"]
+    en_states = english["entity"]["sensor"]["server"]["state"]
+    expected = {
+        "telegram_available",
+        "telegram_unreachable",
+        "ssh_host_key_changed",
+        "ssh_auth_failed",
+        "ssh_connection_timeout",
+        "ssh_connection_refused",
+        "ssh_dns_failed",
+        "ssh_key_invalid_format",
+        "ssh_process_stopped",
+    }
+    assert expected <= ru_states.keys()
+    assert expected <= en_states.keys()
+    assert all(ru_states[key] and en_states[key] for key in expected)
+
+
+def test_per_vps_sensor_name_includes_localised_role_and_configured_host() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert 'self._attr_has_entity_name = sensor_type != "server"' in sensor
+    assert "self._attr_name = host" not in sensor
+    assert '"server_primary" if index == 0 else "server_backup"' in sensor
+
+
+def test_button_platform_and_manual_controls_are_present() -> None:
+    setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
+    buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    assert "Platform.BUTTON" in setup
+    assert "async_check_now" in buttons and "async_restart_tunnel" in buttons
+    assert "async_switch_to" in buttons and "async_return_primary" in buttons
+    assert "async with self._operation_lock" in coordinator
+
+
+def test_notifications_are_rate_limited_and_exposed_as_ha_events() -> None:
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    notifications = (INTEGRATION / "notifications.py").read_text(encoding="utf-8")
+    assert "threshold_seconds=600" in coordinator
+    assert 'f"{DOMAIN}_notification"' in coordinator
+    assert "persistent_notification.async_create" in coordinator
+    assert "persistent_notification.async_dismiss" in coordinator
+    assert "self._outage_tracker.update" in coordinator
+    assert "600.0" in notifications
+
+
+def test_health_timing_fields_are_exposed() -> None:
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert '"telegram_probe_duration_ms"' in coordinator
+    assert '"check_duration_ms"' in coordinator
+    assert '"telegram_probe_duration_ms"' in sensor
+
+
+def test_outage_notification_is_dismissed_using_the_same_identifier() -> None:
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    assert 'f"outage_{self.entry.entry_id}"' in coordinator
+    assert 'f"{DOMAIN}_{notification_id}"' in coordinator
+    assert 'f"{DOMAIN}_outage_{self.entry.entry_id}"' in coordinator
+
+
+def test_manual_vps_preference_lifetime_is_documented() -> None:
+    russian = (ROOT / "README.md").read_text(encoding="utf-8")
+    english = (ROOT / "README_EN.md").read_text(encoding="utf-8")
+    assert "После перезапуска Home Assistant снова используется автоматический выбор" in russian
+    assert "After a restart, automatic priority-based selection resumes" in english
+
+
+def test_stale_outage_notification_is_cleared_when_tunnel_is_healthy() -> None:
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    assert "if telegram_available:" in coordinator
+    assert "persistent_notification.async_dismiss(self.hass, outage_id)" in coordinator
+
+
+def test_every_configured_vps_has_a_selection_button() -> None:
+    buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")
+    assert "for index, host in enumerate(coordinator.servers)" in buttons
+    assert "if index > 0" not in buttons
+    assert '"return_primary"' in buttons
+
+
+def test_telegram_sensor_has_a_home_assistant_icon_translation() -> None:
+    icons = json.loads((INTEGRATION / "icons.json").read_text(encoding="utf-8"))
+    assert icons["entity"]["sensor"]["telegram"]["default"] == "mdi:send-circle"
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert 'if sensor_type != "telegram"' in sensor
+
+
+
+def test_vps_labels_and_controls_are_localised_with_dynamic_hosts() -> None:
+    english = json.loads(
+        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
+    )
+    russian = json.loads(
+        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
+    )
+    assert english["entity"]["sensor"]["server_primary"]["name"] == "Primary VPS — {host}"
+    assert russian["entity"]["sensor"]["server_primary"]["name"] == "Основной VPS — {host}"
+    assert english["entity"]["sensor"]["server_backup"]["name"] == "Backup VPS #{number} — {host}"
+    assert russian["entity"]["sensor"]["server_backup"]["name"] == "Резервный VPS №{number} — {host}"
+    assert english["entity"]["button"]["check_now"]["name"] == "Check all VPS now"
+    assert russian["entity"]["button"]["check_now"]["name"] == "Проверить все VPS сейчас"
+    assert "confirm_host_key" in english["entity"]["button"]
+    assert "confirm_host_key" in russian["entity"]["button"]
+
+
+def test_host_key_confirmation_is_explicit_and_scoped_to_integration_file() -> None:
+    buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    assert '"confirm_host_key"' in buttons
+    assert "self.coordinator.has_pending_host_key(self.host)" in buttons
+    assert "async_confirm_host_key(self.host)" in buttons
+    assert "replace_host_keys" in coordinator
+    assert "scan_host_keys" in coordinator
+    assert "self.known_hosts" in coordinator
+    assert "/data/.ssh/known_hosts" not in coordinator
+    assert "StrictHostKeyChecking=accept-new" in coordinator
+
+def test_brand_icon_is_present() -> None:
+    # Home Assistant uses icon.png for both themes when no dark override exists.
+    assert (INTEGRATION / "brand" / "icon.png").is_file()

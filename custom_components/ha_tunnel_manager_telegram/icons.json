@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "sensor": {
+      "telegram": {
+        "default": "mdi:send-circle"
+      }
+    }
+  }
+}
