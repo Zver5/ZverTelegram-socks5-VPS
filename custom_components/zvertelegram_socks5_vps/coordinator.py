@@ -200,6 +200,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_error_signature: str | None = None
         self._server_error_signatures: dict[str, str] = {}
         self._switch_count = 0
+        self._switch_state = "idle"
+        self._switch_target: str | None = None
+        self._switch_detail: str | None = None
         self._forward_stderr_tasks: dict[int, asyncio.Task[None]] = {}
         self._forward_stderr_buffers: dict[int, bytearray] = {}
         self._shutdown = False
@@ -313,6 +316,23 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._forward_stderr_buffers.get(key, bytearray()).decode(
             "utf-8", errors="replace"
         ).strip()
+
+    def _set_switch_state(
+        self, state: str, target: str | None = None, detail: str | None = None
+    ) -> None:
+        """Publish the current VPS switching phase to Home Assistant immediately."""
+        self._switch_state = state
+        self._switch_target = target
+        self._switch_detail = detail
+        if self.data:
+            self.async_set_updated_data(
+                {
+                    **self.data,
+                    "switch_state": state,
+                    "switch_target": target,
+                    "switch_detail": detail,
+                }
+            )
 
     def _set_last_error(self, info: dict[str, str]) -> None:
         """Store structured diagnostics and log only new error signatures."""
@@ -787,6 +807,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._active_process.returncode is None
         ):
             return True
+        self._set_switch_state("connecting", host)
         await self._stop_active()
         if await self._start_active(host):
             if previous_host is not None and previous_host != host:
@@ -796,6 +817,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._last_switch = datetime.now(UTC).isoformat()
             self._consecutive_failures = 0
             self._primary_healthy_since = None
+            self._set_switch_state("idle")
             _LOGGER.warning("Active Telegram tunnel switched to VPS %s", host)
             if previous_host is not None and previous_host != host:
                 self._publish_notification(
@@ -809,12 +831,21 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return True
         if previous_host is not None:
+            self._set_switch_state("restoring", previous_host, f"Не удалось подключиться к {host}")
             _LOGGER.error(
                 "Could not activate VPS %s; trying to restore %s",
                 host,
                 previous_host,
             )
-            await self._start_active(previous_host)
+            restored = await self._start_active(previous_host)
+            detail = (
+                f"Не удалось переключиться на {host}; восстановлен прежний VPS {previous_host}."
+                if restored
+                else f"Не удалось переключиться на {host} и восстановить прежний VPS {previous_host}."
+            )
+        else:
+            detail = f"Не удалось подключиться к VPS {host}; активный туннель отсутствует."
+        self._set_switch_state("error", host, detail)
         return False
 
     def _publish_notification(
@@ -1011,9 +1042,14 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and self._active_process.returncode is None
             ):
                 switched = True
+                self._set_switch_state("idle")
             else:
+                self._set_switch_state("checking", host)
                 probe = await self._probe_server(host, self.servers.index(host))
                 if not probe["telegram"]:
+                    self._set_switch_state(
+                        "error", host, str(probe.get("detail") or "Проверка VPS не пройдена.")
+                    )
                     _LOGGER.warning(
                         "Manual switch to VPS %s was not performed: %s (%s)",
                         host,
@@ -1042,11 +1078,16 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and self._active_process.returncode is None
             ):
                 switched = True
+                self._set_switch_state("idle")
             else:
+                self._set_switch_state("checking", primary)
                 probe = await self._probe_server(primary, 0)
                 if probe["telegram"]:
                     switched = await self._switch_to(primary, reason="manual")
                 else:
+                    self._set_switch_state(
+                        "error", primary, str(probe.get("detail") or "Проверка основного VPS не пройдена.")
+                    )
                     _LOGGER.warning(
                         "Primary VPS %s is not healthy yet; automatic selection remains enabled",
                         primary,
@@ -1279,6 +1320,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "status": tunnel_status,
             "active_server": self._active_host,
             "manual_server_preference": self._manual_server,
+            "selected_server": self._manual_server,
+            "switch_state": self._switch_state,
+            "switch_target": self._switch_target,
+            "switch_detail": self._switch_detail,
             "active_label": active_row["label"] if active_row else None,
             "tunnel_running": active_process_running,
             "telegram_available": telegram_available,
