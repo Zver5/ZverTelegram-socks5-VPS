@@ -4,7 +4,7 @@ A Home Assistant custom integration that manages an SSH SOCKS5 tunnel to Telegra
 
 It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If the active server fails, the integration selects the next available VPS according to the configured priority.
 
-**Version:** 0.4.5 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+**Version:** 0.4.7 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
 
 > This is a separate integration with a new domain. Migration of config entries from the previous domain is not supported.
 
