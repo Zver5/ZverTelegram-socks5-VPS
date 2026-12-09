@@ -57,16 +57,10 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
         self._attr_unique_id = f"{entry.entry_id}_{sensor_type}{suffix}"
         self._attr_translation_key = sensor_type
         if sensor_type == "server" and index is not None:
-            self._attr_translation_key = (
-                "server_primary" if index == 0 else "server_backup"
-            )
-            # Keep the entity ID stable while localising the role and inserting
-            # the address supplied by the user's current integration config.
+            # Show the configured VPS address as the sensor name.
             host = coordinator.servers[index]
-            self._attr_translation_placeholders = {
-                "host": host,
-                "number": str(index),
-            }
+            self._attr_name = host
+            self._attr_translation_key = None
         # Prefer Home Assistant icon translations for Telegram so the icon is
         # resolved consistently in the entity list, more-info dialog, and history.
         if sensor_type != "telegram":
@@ -78,24 +72,13 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "error": "mdi:alert-circle-outline",
                 "server": "mdi:server",
             }[sensor_type]
-        if sensor_type == "server" and index is not None:
-            # Give every configured VPS its own device, named by its address.
-            # This keeps the server diagnostics identifiable in Home Assistant.
-            host = coordinator.servers[index]
-            self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, f"{entry.entry_id}_vps_{host}")},
-                name=host,
-                manufacturer="Zver5",
-                model="VPS health monitor",
-            )
-        else:
-            # General tunnel sensors belong to the integration-level device.
-            self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, entry.entry_id)},
-                name="ZverTelegram SOCKS5 VPS",
-                manufacturer="Zver5",
-                model="SSH SOCKS5 failover manager",
-            )
+        # Keep every integration sensor grouped under the same Home Assistant device.
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="ZverTelegram SOCKS5 VPS",
+            manufacturer="Zver5",
+            model="SSH SOCKS5 failover manager",
+        )
 
     @property
     def native_value(self) -> str:
