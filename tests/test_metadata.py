@@ -40,7 +40,7 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "ha_tunnel_manager_telegram"
     assert manifest["name"] == hacs["name"]
-    assert manifest["version"] == "0.4.0"
+    assert manifest["version"] == "0.4.1"
     assert manifest["issue_tracker"].endswith("/issues")
 
 
@@ -74,7 +74,7 @@ def test_display_name_can_change_without_changing_integration_domain() -> None:
     manifest = json.loads((INTEGRATION / "manifest.json").read_text(encoding="utf-8"))
     setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
     assert manifest["domain"] == "ha_tunnel_manager_telegram"
-    assert 'title="HA Telegram SOCKS5 Tunnel"' in setup
+    assert 'title="ZverTelegram SOCKS5 VPS"' in setup
 
 
 def test_per_vps_sensor_uses_configured_host_and_role_placeholders() -> None:
@@ -158,8 +158,8 @@ def test_outage_notification_is_dismissed_using_the_same_identifier() -> None:
 def test_manual_vps_preference_lifetime_is_documented() -> None:
     russian = (ROOT / "README.md").read_text(encoding="utf-8")
     english = (ROOT / "README_EN.md").read_text(encoding="utf-8")
-    assert "После перезапуска Home Assistant снова используется автоматический выбор" in russian
-    assert "After a restart, automatic priority-based selection resumes" in english
+    assert "Ручное предпочтение сохраняется между перезапусками Home Assistant" in russian
+    assert "The manual preference is persisted across Home Assistant restarts" in english
 
 
 def test_stale_outage_notification_is_cleared_when_tunnel_is_healthy() -> None:
@@ -191,10 +191,10 @@ def test_vps_labels_and_controls_are_localised_with_dynamic_hosts() -> None:
     russian = json.loads(
         (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
     )
-    assert english["entity"]["sensor"]["server_primary"]["name"] == "Primary VPS — {host}"
-    assert russian["entity"]["sensor"]["server_primary"]["name"] == "Основной VPS — {host}"
-    assert english["entity"]["sensor"]["server_backup"]["name"] == "Backup VPS #{number} — {host}"
-    assert russian["entity"]["sensor"]["server_backup"]["name"] == "Резервный VPS №{number} — {host}"
+    assert english["entity"]["sensor"]["server_primary"]["name"] == "{host}"
+    assert russian["entity"]["sensor"]["server_primary"]["name"] == "{host}"
+    assert english["entity"]["sensor"]["server_backup"]["name"] == "{host}"
+    assert russian["entity"]["sensor"]["server_backup"]["name"] == "{host}"
     assert english["entity"]["button"]["restart_tunnel"]["name"] == "Restart only the SOCKS5 tunnel"
     assert russian["entity"]["button"]["restart_tunnel"]["name"] == "Перезапустить только SOCKS5-туннель"
     assert "confirm_host_key" in english["entity"]["button"]
@@ -218,3 +218,35 @@ def test_host_key_confirmation_is_explicit_and_scoped_to_integration_file() -> N
 def test_brand_icon_is_present() -> None:
     # Home Assistant uses icon.png for both themes when no dark override exists.
     assert (INTEGRATION / "brand" / "icon.png").is_file()
+
+
+
+def test_manual_vps_selection_is_persisted_and_selector_reads_coordinator_preference() -> None:
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    selector = (INTEGRATION / "select.py").read_text(encoding="utf-8")
+    setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
+    assert "Store(hass, 1" in coordinator
+    assert "async_load_preferences()" in setup
+    assert "await self._async_save_preferences()" in coordinator
+    assert "preferred = self.coordinator.manual_server" in selector
+
+
+def test_host_key_confirmation_button_is_created_only_for_pending_host() -> None:
+    buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")
+    assert "if pending and existing is None" in buttons
+    assert "existing.async_remove(force_remove=True)" in buttons
+    assert "async_add_entities([entity])" in buttons
+
+
+def test_vps_sensor_device_uses_configured_host_as_name() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert 'name=host' in sensor
+    assert 'f"{entry.entry_id}_vps_{host}"' in sensor
+
+
+def test_restart_action_reports_success_or_failure() -> None:
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")
+    assert '"tunnel_restarted"' in coordinator
+    assert '"tunnel_restart_failed"' in coordinator
+    assert '"result": self._last_result' in buttons
