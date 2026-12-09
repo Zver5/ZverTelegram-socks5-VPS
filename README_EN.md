@@ -49,7 +49,7 @@ Set the private key path inside Home Assistant, for example /config/ssh/vps_key.
 
 The local SOCKS5 proxy listens on 127.0.0.1:1081 by default. Configure supported clients with socks5h://127.0.0.1:1081. The unauthenticated proxy is bound to loopback and is not exposed to the LAN.
 
-**Port 1080 is reserved for the user's existing tunnel.** This integration does not use it, stop its process, or change its settings. If the configured port is occupied, the integration reports an error instead of silently choosing another port.
+If the configured local SOCKS5 port is already in use by another process, the integration reports an error instead of silently choosing another port.
 
 ## Failover behavior
 
