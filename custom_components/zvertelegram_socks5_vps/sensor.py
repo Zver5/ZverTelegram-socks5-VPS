@@ -116,6 +116,10 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             return {
                 "active_server": data.get("active_server"),
                 "manual_server_preference": data.get("manual_server_preference"),
+                "selected_server": data.get("selected_server"),
+                "switch_state": data.get("switch_state", "idle"),
+                "switch_target": data.get("switch_target"),
+                "switch_detail": data.get("switch_detail"),
                 "active_label": data.get("active_label"),
                 "tunnel_running": data.get("tunnel_running", False),
                 "telegram_available": data.get("telegram_available", False),
