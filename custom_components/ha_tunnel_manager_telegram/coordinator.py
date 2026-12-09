@@ -1064,6 +1064,31 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._stop_active()
             restarted = bool(target and await self._start_active(target))
         await self.async_request_refresh()
+        if restarted:
+            self._publish_notification(
+                "tunnel_restarted",
+                "SOCKS5-туннель перезапущен",
+                f"SSH SOCKS5-туннель успешно перезапущен.\n\n"
+                f"VPS: `{target}`\n"
+                f"Локальный адрес: `{self.socks_host}:{self.socks_port}`",
+                f"restart_{self.entry.entry_id}",
+                active_server=target,
+                socks_host=self.socks_host,
+                socks_port=self.socks_port,
+            )
+            _LOGGER.info("Managed SOCKS5 tunnel restarted successfully via VPS %s", target)
+        else:
+            reason = self._last_error or "Не удалось запустить SOCKS5-туннель."
+            self._publish_notification(
+                "tunnel_restart_failed",
+                "Не удалось перезапустить SOCKS5-туннель",
+                f"Перезапуск не выполнен.\n\nVPS: `{target or 'не выбран'}`\n"
+                f"Причина: {reason}",
+                f"restart_{self.entry.entry_id}",
+                active_server=target,
+                error=self._last_error,
+            )
+            _LOGGER.error("Managed SOCKS5 tunnel restart failed via VPS %s: %s", target, reason)
         return restarted
 
     async def _async_update_data(self) -> dict[str, Any]:
