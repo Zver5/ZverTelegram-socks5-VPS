@@ -40,7 +40,7 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert manifest["name"] == hacs["name"]
-    assert manifest["version"] == "0.4.5"
+    assert manifest["version"] == "0.4.6"
     assert manifest["issue_tracker"].endswith("/issues")
 
 
@@ -55,13 +55,20 @@ def test_dedicated_error_sensor_is_present_in_both_languages() -> None:
     assert russian["entity"]["sensor"]["error"]["name"] == "Последняя ошибка туннеля"
 
 
-def test_socks_port_1080_is_not_special_cased() -> None:
+def test_socks_port_defaults_to_1081_and_is_configurable() -> None:
     constants = (INTEGRATION / "const.py").read_text(encoding="utf-8")
-    setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
     flow = (INTEGRATION / "config_flow.py").read_text(encoding="utf-8")
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    schema = flow.split("def _schema", 1)[1].split("async def _validate_input", 1)[0]
     assert "DEFAULT_SOCKS_PORT = 1081" in constants
-    assert "socks_port == 1080" not in setup
-    assert "== 1080" not in flow
+    assert "CONF_SOCKS_PORT" in schema
+    assert "default=defaults.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT)" in schema
+    assert "vol.Range(min=1, max=65535)" in schema
+    assert "updated[CONF_SOCKS_PORT] = socks_port" in flow
+    assert 'errors[CONF_SOCKS_PORT] = "invalid_socks_port"' in flow
+    assert "options.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT)" in coordinator
+    assert "self.socks_port = DEFAULT_SOCKS_PORT" not in coordinator
+    assert "socks_port == 1080" not in coordinator
 
 def test_setup_forms_have_no_extra_descriptions_or_legacy_port_text() -> None:
     for filename in ("strings.json", "translations/ru.json", "translations/en.json"):
@@ -70,8 +77,8 @@ def test_setup_forms_have_no_extra_descriptions_or_legacy_port_text() -> None:
         )
         assert "description" not in translations["config"]["step"]["user"]
         assert "description" not in translations["options"]["step"]["init"]
-        assert "socks_port" not in translations["config"]["step"]["user"]["data"]
-        assert "socks_port" not in translations["options"]["step"]["init"]["data"]
+        assert "socks_port" in translations["config"]["step"]["user"]["data"]
+        assert "socks_port" in translations["options"]["step"]["init"]["data"]
         form_text = json.dumps(
             {
                 "user": translations["config"]["step"]["user"],
@@ -82,13 +89,11 @@ def test_setup_forms_have_no_extra_descriptions_or_legacy_port_text() -> None:
         assert "1080" not in form_text
 
 
-def test_local_socks_port_is_fixed_and_legacy_values_are_ignored() -> None:
+def test_local_socks_port_is_saved_and_used_by_tunnel() -> None:
     flow = (INTEGRATION / "config_flow.py").read_text(encoding="utf-8")
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
-    schema = flow.split("def _schema", 1)[1].split("async def _validate_input", 1)[0]
-    assert "CONF_SOCKS_PORT" not in schema
-    assert "updated[CONF_SOCKS_PORT] = DEFAULT_SOCKS_PORT" in flow
-    assert "self.socks_port = DEFAULT_SOCKS_PORT" in coordinator
+    assert "updated[CONF_SOCKS_PORT] = socks_port" in flow
+    assert "self.socks_port = int(options.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT))" in coordinator
     assert "DEFAULT_SOCKS_PORT = 1081" in (INTEGRATION / "const.py").read_text(encoding="utf-8")
 
 
