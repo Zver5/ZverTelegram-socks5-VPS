@@ -70,7 +70,7 @@ def test_new_installation_does_not_contain_user_specific_vps_or_key_path() -> No
     assert 'DEFAULT_PRIVATE_KEY = ""' in constants
 
 
-def test_display_name_can_change_without_changing_integration_domain() -> None:
+def test_manifest_domain_matches_package_and_display_name() -> None:
     manifest = json.loads((INTEGRATION / "manifest.json").read_text(encoding="utf-8"))
     setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
     assert manifest["domain"] == "zvertelegram_socks5_vps"
