@@ -12,7 +12,7 @@ It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If t
 
 - Primary and backup VPS servers with automatic failover.
 - Switches after two consecutive failed checks; prefers the primary again after five minutes of stable Telegram connectivity.
-- Manual VPS selection or automatic priority mode; manual preference survives Home Assistant restarts.
+- Manual VPS selection or automatic priority mode. The manual preference is persisted across Home Assistant restarts.
 - Separate **selected VPS**, **active VPS**, and **switching state** sensors: checking, connecting, restoring, or error.
 - Stable local SOCKS5 endpoint, listening on `127.0.0.1:1081` by default.
 - Sensors for tunnel status, Telegram API, errors, and each VPS. All entities belong to one Home Assistant device.
