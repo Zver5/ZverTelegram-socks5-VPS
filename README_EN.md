@@ -4,7 +4,7 @@ A Home Assistant custom integration that manages an SSH SOCKS5 tunnel to Telegra
 
 It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If the active server fails, the integration selects the next available VPS according to the configured priority.
 
-**Version:** 0.4.7 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+**Version:** 0.4.8 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
 
 > This is a separate integration with a new domain. Migration of config entries from the previous domain is not supported.
 
@@ -60,11 +60,11 @@ Use the **VPS selection** entity to choose a server or **Auto**. Manual selectio
 
 When switching, the old SSH tunnel is stopped before the new one binds to the same local port. A brief interruption is therefore possible, but the SOCKS5 endpoint used by clients does not change.
 
-**Restart only the SOCKS5 tunnel** restarts the integration-managed SSH process, not the VPS. The SSH host-key confirmation button appears only when a host-key mismatch has been detected.
+**Restart the SOCKS5 tunnel** restarts the integration-managed SSH process, not the VPS. The SSH host-key confirmation button appears only when a host-key mismatch has been detected.
 
 ## Sensors and SSH security
 
-The main sensors show tunnel status, active VPS, selected VPS, switching state, Telegram API availability, and the latest error. Each VPS also has a diagnostic sensor; all entities are grouped under one integration device. Additional attributes provide the target server, switch details, check durations, and diagnostic information.
+The main sensors show tunnel status, active VPS, selected VPS, VPS switching, the Telegram API tunnel, and connection problems. Each VPS also has a diagnostic sensor; all entities are grouped under one integration device. Additional attributes provide the target server, switch details, check durations, and diagnostic information.
 
 On first connection, an unknown host key is stored in a dedicated file (`accept-new`, TOFU). Any later mismatch blocks the connection. The integration displays SHA256 fingerprints for candidate keys but does not install them automatically.
 
