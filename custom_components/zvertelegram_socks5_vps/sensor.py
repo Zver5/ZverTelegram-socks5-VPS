@@ -78,14 +78,24 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "error": "mdi:alert-circle-outline",
                 "server": "mdi:server",
             }[sensor_type]
-        # Keep all integration sensors, including per-VPS diagnostics,
-        # grouped under one Home Assistant device.
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name="ZverTelegram SOCKS5 VPS",
-            manufacturer="Zver5",
-            model="SSH SOCKS5 failover manager",
-        )
+        if sensor_type == "server" and index is not None:
+            # Give every configured VPS its own device, named by its address.
+            # This keeps the server diagnostics identifiable in Home Assistant.
+            host = coordinator.servers[index]
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, entry.entry_id, host)},
+                name=host,
+                manufacturer="Zver5",
+                model="VPS health monitor",
+            )
+        else:
+            # General tunnel sensors belong to the integration-level device.
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, entry.entry_id)},
+                name="ZverTelegram SOCKS5 VPS",
+                manufacturer="Zver5",
+                model="SSH SOCKS5 failover manager",
+            )
 
     @property
     def native_value(self) -> str:
