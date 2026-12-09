@@ -240,7 +240,7 @@ def test_host_key_confirmation_button_is_created_only_for_pending_host() -> None
 
 def test_each_vps_has_a_separate_device_named_by_its_address() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    assert 'identifiers={(DOMAIN, entry.entry_id, host)}' in sensor
+    assert 'identifiers={(DOMAIN, f"{entry.entry_id}_vps_{host}")}' in sensor
     assert 'name=host' in sensor
     assert 'model="VPS health monitor"' in sensor
     assert 'identifiers={(DOMAIN, entry.entry_id)}' in sensor
@@ -256,7 +256,7 @@ def test_restart_action_reports_success_or_failure() -> None:
 
 def test_vps_device_identity_includes_the_configured_host() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    assert 'identifiers={(DOMAIN, entry.entry_id, host)}' in sensor
+    assert 'identifiers={(DOMAIN, f"{entry.entry_id}_vps_{host}")}' in sensor
     assert 'name=host' in sensor
 
 
