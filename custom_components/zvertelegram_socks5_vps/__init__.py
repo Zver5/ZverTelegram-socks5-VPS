@@ -43,9 +43,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     socks_port = int(options.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT))
     if socks_host != "127.0.0.1":
         raise ConfigEntryNotReady("SOCKS5 must bind to 127.0.0.1 only")
-    if socks_port == 1080:
-        raise ConfigEntryNotReady("Port 1080 is reserved for the existing tunnel")
-
     key_path = Path(options[CONF_PRIVATE_KEY]).expanduser()
     key_exists = await hass.async_add_executor_job(key_path.is_file)
     if not key_exists:
