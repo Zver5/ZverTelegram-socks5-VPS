@@ -3,13 +3,13 @@
     "step": {
       "user": {
         "title": "Configure ZverTelegram SOCKS5 VPS",
-        "description": "Enter VPS addresses in priority order, one per line. The first server is primary. Use a private SSH key available to Home Assistant. The local SOCKS5 port 1080 is reserved and cannot be used.",
+        "description": "Enter VPS addresses in priority order, one per line. The first server is primary. Use a private SSH key available to Home Assistant.",
         "data": {
           "servers": "VPS addresses (one per line)",
           "username": "SSH username",
           "private_key": "Private SSH key file path",
           "socks_host": "Local SOCKS5 bind address (127.0.0.1 only)",
-          "socks_port": "Local SOCKS5 port (1080 is reserved)",
+          "socks_port": "Local SOCKS5 port",
           "ssh_port": "SSH TCP port",
           "check_interval": "Health check interval (seconds)"
         }
@@ -32,7 +32,8 @@
     },
     "abort": {
       "already_configured": "This integration is already configured."
-    }
+    },
+    "data": {}
   },
   "options": {
     "step": {
@@ -44,7 +45,7 @@
           "username": "SSH username",
           "private_key": "Private SSH key file path",
           "socks_host": "Local SOCKS5 bind address (127.0.0.1 only)",
-          "socks_port": "Local SOCKS5 port (1080 is reserved)",
+          "socks_port": "Local SOCKS5 port",
           "ssh_port": "SSH TCP port",
           "check_interval": "Health check interval (seconds)"
         }
