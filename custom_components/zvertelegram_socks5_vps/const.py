@@ -15,7 +15,6 @@ DEFAULT_SERVERS = ""
 DEFAULT_USERNAME = "root"
 DEFAULT_PRIVATE_KEY = "/config/ssh/vps_key"
 DEFAULT_SOCKS_HOST = "127.0.0.1"
-# Port 1080 is intentionally reserved for the user's existing tunnel.
 DEFAULT_SOCKS_PORT = 1081
 DEFAULT_SSH_PORT = 22
 DEFAULT_CHECK_INTERVAL = 30
