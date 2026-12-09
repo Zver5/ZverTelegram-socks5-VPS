@@ -9,7 +9,8 @@
           "private_key": "Private SSH key file path",
           "socks_host": "Local SOCKS5 bind address (127.0.0.1 only)",
           "ssh_port": "SSH TCP port",
-          "check_interval": "Health check interval (seconds)"
+          "check_interval": "Health check interval (seconds)",
+          "socks_port": "Local SOCKS5 port"
         }
       }
     },
@@ -25,7 +26,8 @@
       "key_invalid_format": "The file is not a valid readable private SSH key. Check that you selected the private key, not its .pub file, and that it is not damaged.",
       "key_passphrase_required": "The SSH key is encrypted with a passphrase. This integration version cannot enter it during connection. Create a dedicated key without a passphrase.",
       "key_validation_timeout": "Private key validation timed out. Check the file and try again.",
-      "invalid_socks_host": "The SOCKS5 bind address must be 127.0.0.1. Exposing this unauthenticated proxy to the LAN is not allowed."
+      "invalid_socks_host": "The SOCKS5 bind address must be 127.0.0.1. Exposing this unauthenticated proxy to the LAN is not allowed.",
+      "invalid_socks_port": "Enter an available local SOCKS5 port from 1 to 65535."
     },
     "abort": {
       "already_configured": "This integration is already configured."
@@ -41,7 +43,8 @@
           "private_key": "Private SSH key file path",
           "socks_host": "Local SOCKS5 bind address (127.0.0.1 only)",
           "ssh_port": "SSH TCP port",
-          "check_interval": "Health check interval (seconds)"
+          "check_interval": "Health check interval (seconds)",
+          "socks_port": "Local SOCKS5 port"
         }
       }
     },
@@ -57,7 +60,8 @@
       "key_invalid_format": "The file is not a valid readable private SSH key. Check that you selected the private key, not its .pub file, and that it is not damaged.",
       "key_passphrase_required": "The SSH key is encrypted with a passphrase. This integration version cannot enter it during connection. Create a dedicated key without a passphrase.",
       "key_validation_timeout": "Private key validation timed out. Check the file and try again.",
-      "invalid_socks_host": "The SOCKS5 bind address must be 127.0.0.1. Exposing this unauthenticated proxy to the LAN is not allowed."
+      "invalid_socks_host": "The SOCKS5 bind address must be 127.0.0.1. Exposing this unauthenticated proxy to the LAN is not allowed.",
+      "invalid_socks_port": "Enter an available local SOCKS5 port from 1 to 65535."
     }
   },
   "entity": {
