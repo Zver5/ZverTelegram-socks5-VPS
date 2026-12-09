@@ -464,6 +464,44 @@
           "socks_failed": "Ошибка запуска SOCKS5-туннеля",
           "unknown": "Неизвестно"
         }
+      },
+      "selected": {
+        "name": "Выбранный VPS",
+        "state_attributes": {
+          "manual_selection": {
+            "name": "Выбор задан вручную"
+          },
+          "selection_mode": {
+            "name": "Режим выбора"
+          }
+        },
+        "state": {
+          "auto": "Автоматически"
+        }
+      },
+      "switch": {
+        "name": "Состояние переключения VPS",
+        "state_attributes": {
+          "target_server": {
+            "name": "Целевой VPS"
+          },
+          "detail": {
+            "name": "Подробности переключения"
+          },
+          "active_server": {
+            "name": "Фактически активный VPS"
+          },
+          "tunnel_running": {
+            "name": "Процесс туннеля запущен"
+          }
+        },
+        "state": {
+          "idle": "Нет переключения",
+          "checking": "Проверка VPS",
+          "connecting": "Подключение",
+          "restoring": "Восстановление прежнего VPS",
+          "error": "Ошибка переключения"
+        }
       }
     },
     "button": {
