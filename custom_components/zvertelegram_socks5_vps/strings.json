@@ -146,7 +146,7 @@
         }
       },
       "telegram": {
-        "name": "Telegram API availability via tunnel",
+        "name": "Telegram API tunnel",
         "state_attributes": {
           "active_server": {
             "name": "Active server"
@@ -262,7 +262,7 @@
         }
       },
       "error": {
-        "name": "Last tunnel error",
+        "name": "Connection problem",
         "state_attributes": {
           "error_code": {
             "name": "Error code"
@@ -477,7 +477,7 @@
         }
       },
       "switch": {
-        "name": "VPS switching state",
+        "name": "VPS switching",
         "state_attributes": {
           "target_server": {
             "name": "Target VPS"
@@ -503,7 +503,7 @@
     },
     "button": {
       "restart_tunnel": {
-        "name": "Restart only the SOCKS5 tunnel"
+        "name": "Restart the SOCKS5 tunnel"
       },
       "confirm_host_key": {
         "name": "Confirm verified SSH host key: {host}"
