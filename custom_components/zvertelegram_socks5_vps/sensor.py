@@ -25,6 +25,8 @@ async def async_setup_entry(
     entities: list[TunnelManagerSensor] = [
         TunnelManagerSensor(coordinator, entry, "status"),
         TunnelManagerSensor(coordinator, entry, "active"),
+        TunnelManagerSensor(coordinator, entry, "selected"),
+        TunnelManagerSensor(coordinator, entry, "switch"),
         TunnelManagerSensor(coordinator, entry, "telegram"),
         TunnelManagerSensor(coordinator, entry, "error"),
     ]
@@ -71,6 +73,8 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             self._attr_icon = {
                 "status": "mdi:vpn",
                 "active": "mdi:server-network",
+                "selected": "mdi:server-check",
+                "switch": "mdi:swap-horizontal",
                 "error": "mdi:alert-circle-outline",
                 "server": "mdi:server",
             }[sensor_type]
@@ -91,6 +95,10 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             return str(data.get("status", "starting"))
         if self.sensor_type == "active":
             return str(data.get("active_server") or "none")
+        if self.sensor_type == "selected":
+            return str(data.get("selected_server") or "auto")
+        if self.sensor_type == "switch":
+            return str(data.get("switch_state", "idle"))
         if self.sensor_type == "telegram":
             return "available" if data.get("telegram_available") else "unavailable"
         if self.sensor_type == "error":
@@ -126,6 +134,18 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "last_check": data.get("last_check"),
                 "telegram_probe_duration_ms": data.get("telegram_probe_duration_ms"),
                 "check_duration_ms": data.get("check_duration_ms"),
+            }
+        if self.sensor_type == "selected":
+            return {
+                "manual_selection": data.get("selected_server") is not None,
+                "selection_mode": "manual" if data.get("selected_server") else "automatic",
+            }
+        if self.sensor_type == "switch":
+            return {
+                "target_server": data.get("switch_target"),
+                "detail": data.get("switch_detail"),
+                "active_server": data.get("active_server"),
+                "tunnel_running": data.get("tunnel_running", False),
             }
         if self.sensor_type == "active":
             return {
