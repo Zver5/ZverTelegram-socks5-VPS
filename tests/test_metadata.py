@@ -63,6 +63,22 @@ def test_socks_port_1080_is_not_special_cased() -> None:
     assert "socks_port == 1080" not in setup
     assert "== 1080" not in flow
 
+def test_setup_forms_have_no_extra_descriptions_or_legacy_port_text() -> None:
+    for filename in ("strings.json", "translations/ru.json", "translations/en.json"):
+        translations = json.loads(
+            (INTEGRATION / filename).read_text(encoding="utf-8")
+        )
+        assert "description" not in translations["config"]["step"]["user"]
+        assert "description" not in translations["options"]["step"]["init"]
+        form_text = json.dumps(
+            {
+                "user": translations["config"]["step"]["user"],
+                "options": translations["options"]["step"]["init"],
+            },
+            ensure_ascii=False,
+        )
+        assert "1080" not in form_text
+
 
 def test_new_installation_uses_empty_vps_list_and_default_ha_ssh_key() -> None:
     constants = (INTEGRATION / "const.py").read_text(encoding="utf-8")
