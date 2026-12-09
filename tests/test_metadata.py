@@ -126,10 +126,17 @@ def test_manifest_domain_matches_package_and_display_name() -> None:
     assert 'title="ZverTelegram SOCKS5 VPS"' in setup
 
 
-def test_per_vps_sensor_name_is_the_configured_ip() -> None:
+def test_per_vps_sensor_name_keeps_state_translations() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
     assert 'self._attr_name = host' in sensor
-    assert 'self._attr_translation_key = None' in sensor
+    assert 'self._attr_translation_key = None' not in sensor
+    assert 'self._attr_translation_key = sensor_type' in sensor
+    assert "disables localized translations for sensor states" in sensor
+
+
+def test_selected_vps_sensor_uses_a_supported_server_icon() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert '"selected": "mdi:server"' in sensor
 
 
 def test_all_vps_state_codes_have_russian_and_english_translations() -> None:
