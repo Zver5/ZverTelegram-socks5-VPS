@@ -116,15 +116,17 @@ def test_per_vps_sensor_name_includes_localised_role_and_configured_host() -> No
     assert '"server_primary" if index == 0 else "server_backup"' in sensor
 
 
-def test_button_platform_and_manual_controls_are_present() -> None:
+def test_vps_selector_and_safe_manual_controls_are_present() -> None:
     setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
     buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")
+    selector = (INTEGRATION / "select.py").read_text(encoding="utf-8")
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
-    assert "Platform.BUTTON" in setup
-    assert "async_check_now" in buttons and "async_restart_tunnel" in buttons
-    assert "async_switch_to" in buttons and "async_return_primary" in buttons
+    assert "Platform.BUTTON" in setup and "Platform.SELECT" in setup
+    assert "async_restart_tunnel" in buttons
+    assert "async_confirm_host_key" in buttons and "has_pending_host_key" in buttons
+    assert "async_switch_to" in selector and "async_return_primary" in selector
+    assert "AUTO_OPTION" in selector and "coordinator.servers" in selector
     assert "async with self._operation_lock" in coordinator
-
 
 def test_notifications_are_rate_limited_and_exposed_as_ha_events() -> None:
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
