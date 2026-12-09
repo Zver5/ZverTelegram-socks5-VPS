@@ -40,7 +40,7 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert manifest["name"] == hacs["name"]
-    assert manifest["version"] == "0.4.1"
+    assert manifest["version"] == "0.4.2"
     assert manifest["issue_tracker"].endswith("/issues")
 
 
@@ -64,10 +64,10 @@ def test_existing_socks_port_remains_reserved() -> None:
     assert "== 1080" in flow
 
 
-def test_new_installation_does_not_contain_user_specific_vps_or_key_path() -> None:
+def test_new_installation_uses_empty_vps_list_and_default_ha_ssh_key() -> None:
     constants = (INTEGRATION / "const.py").read_text(encoding="utf-8")
     assert 'DEFAULT_SERVERS = ""' in constants
-    assert 'DEFAULT_PRIVATE_KEY = ""' in constants
+    assert 'DEFAULT_PRIVATE_KEY = "/config/ssh/vps_key"' in constants
 
 
 def test_manifest_domain_matches_package_and_display_name() -> None:
@@ -250,3 +250,9 @@ def test_restart_action_reports_success_or_failure() -> None:
     assert '"tunnel_restarted"' in coordinator
     assert '"tunnel_restart_failed"' in coordinator
     assert '"result": self._last_result' in buttons
+
+
+def test_all_vps_sensors_share_the_integration_device() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert 'identifiers={(DOMAIN, entry.entry_id)}' in sensor
+    assert 'f"{entry.entry_id}_vps_{host}"' not in sensor
