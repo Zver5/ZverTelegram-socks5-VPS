@@ -70,7 +70,7 @@ On the first connection to a VPS with no entry in the dedicated known_hosts file
 
 ## Controls and notifications
 
-Use the single **VPS selection** entity to choose **Auto** or any server configured in the integration. A manual selection is checked end to end before switching. Choosing Auto clears the manual preference and restores automatic priority selection with the primary VPS preferred.
+Use the single **VPS selection** entity to choose **Auto** or any server configured in the integration. A manual selection is checked end to end before switching. Choosing Auto clears the manual preference and restores automatic priority selection with the primary VPS preferred. After a restart, automatic priority-based selection resumes.
 
 The only routine action button is **Restart only the SOCKS5 tunnel**. It restarts only the SSH process managed by this integration, never the VPS itself. Host-key confirmation controls are available only when a candidate fingerprint is pending after independent verification. On upgrade, obsolete check-all, per-server switch, and return-to-primary buttons are removed from the entity registry.
 One persistent Home Assistant notification is created after 10 minutes of continuous Telegram API outage through the tunnel. It is dismissed and a recovery notice is created when connectivity returns. Backup VPS failures do not trigger a tunnel-outage alert while the active tunnel remains healthy.

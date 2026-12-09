@@ -168,11 +168,12 @@ def test_stale_outage_notification_is_cleared_when_tunnel_is_healthy() -> None:
     assert "persistent_notification.async_dismiss(self.hass, outage_id)" in coordinator
 
 
-def test_every_configured_vps_has_a_selection_button() -> None:
-    buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")
-    assert "for index, host in enumerate(coordinator.servers)" in buttons
-    assert "if index > 0" not in buttons
-    assert '"return_primary"' in buttons
+def test_every_configured_vps_is_available_in_the_selector() -> None:
+    selector = (INTEGRATION / "select.py").read_text(encoding="utf-8")
+    assert "options" in selector
+    assert "[AUTO_OPTION, *self.coordinator.servers]" in selector
+    assert "async_switch_to(option)" in selector
+    assert "async_return_primary()" in selector
 
 
 def test_telegram_sensor_has_a_home_assistant_icon_translation() -> None:
@@ -194,10 +195,12 @@ def test_vps_labels_and_controls_are_localised_with_dynamic_hosts() -> None:
     assert russian["entity"]["sensor"]["server_primary"]["name"] == "Основной VPS — {host}"
     assert english["entity"]["sensor"]["server_backup"]["name"] == "Backup VPS #{number} — {host}"
     assert russian["entity"]["sensor"]["server_backup"]["name"] == "Резервный VPS №{number} — {host}"
-    assert english["entity"]["button"]["check_now"]["name"] == "Check all VPS now"
-    assert russian["entity"]["button"]["check_now"]["name"] == "Проверить все VPS сейчас"
+    assert english["entity"]["button"]["restart_tunnel"]["name"] == "Restart only the SOCKS5 tunnel"
+    assert russian["entity"]["button"]["restart_tunnel"]["name"] == "Перезапустить только SOCKS5-туннель"
     assert "confirm_host_key" in english["entity"]["button"]
     assert "confirm_host_key" in russian["entity"]["button"]
+    assert english["entity"]["select"]["vps_selection"]["name"] == "VPS selection"
+    assert russian["entity"]["select"]["vps_selection"]["name"] == "Выбор VPS"
 
 
 def test_host_key_confirmation_is_explicit_and_scoped_to_integration_file() -> None:
