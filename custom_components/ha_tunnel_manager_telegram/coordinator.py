@@ -213,7 +213,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name="HA Telegram SOCKS5 Tunnel",
+            name="ZverTelegram SOCKS5 VPS",
             update_interval=timedelta(seconds=self.check_interval),
         )
 
