@@ -77,11 +77,10 @@ def test_manifest_domain_matches_package_and_display_name() -> None:
     assert 'title="ZverTelegram SOCKS5 VPS"' in setup
 
 
-def test_per_vps_sensor_uses_configured_host_and_role_placeholders() -> None:
+def test_per_vps_sensor_name_is_the_configured_ip() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    assert '"host": host' in sensor
-    assert '"number": str(index)' in sensor
-    assert '"server_primary" if index == 0 else "server_backup"' in sensor
+    assert 'self._attr_name = host' in sensor
+    assert 'self._attr_translation_key = None' in sensor
 
 
 def test_all_vps_state_codes_have_russian_and_english_translations() -> None:
@@ -109,11 +108,10 @@ def test_all_vps_state_codes_have_russian_and_english_translations() -> None:
     assert all(ru_states[key] and en_states[key] for key in expected)
 
 
-def test_per_vps_sensor_name_includes_localised_role_and_configured_host() -> None:
+def test_per_vps_sensor_uses_ip_as_its_display_name() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
     assert 'self._attr_has_entity_name = sensor_type != "server"' in sensor
-    assert "self._attr_name = host" not in sensor
-    assert '"server_primary" if index == 0 else "server_backup"' in sensor
+    assert 'self._attr_name = host' in sensor
 
 
 def test_vps_selector_and_safe_manual_controls_are_present() -> None:
@@ -238,12 +236,11 @@ def test_host_key_confirmation_button_is_created_only_for_pending_host() -> None
     assert "async_add_entities([entity])" in buttons
 
 
-def test_each_vps_has_a_separate_device_named_by_its_address() -> None:
+def test_all_vps_sensors_remain_on_one_integration_device() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    assert 'identifiers={(DOMAIN, f"{entry.entry_id}_vps_{host}")}' in sensor
-    assert 'name=host' in sensor
-    assert 'model="VPS health monitor"' in sensor
     assert 'identifiers={(DOMAIN, entry.entry_id)}' in sensor
+    assert 'identifiers={(DOMAIN, f"{entry.entry_id}_vps_{host}")}' not in sensor
+    assert 'self._attr_name = host' in sensor
 
 
 def test_restart_action_reports_success_or_failure() -> None:
@@ -254,10 +251,10 @@ def test_restart_action_reports_success_or_failure() -> None:
     assert '"result": self._last_result' in buttons
 
 
-def test_vps_device_identity_includes_the_configured_host() -> None:
+def test_vps_sensors_use_ip_names_without_splitting_the_device() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    assert 'identifiers={(DOMAIN, f"{entry.entry_id}_vps_{host}")}' in sensor
-    assert 'name=host' in sensor
+    assert 'self._attr_name = host' in sensor
+    assert 'identifiers={(DOMAIN, entry.entry_id)}' in sensor
 
 
 
