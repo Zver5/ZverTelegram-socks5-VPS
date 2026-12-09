@@ -142,7 +142,7 @@ def diagnose_ssh_error(detail: str | None) -> dict[str, str]:
             return _result(
                 "ssh_known_hosts_not_writable",
                 "Не удалось прочитать или обновить файл SSH known_hosts.",
-                "Проверь, что Home Assistant может создавать и изменять отдельный файл /config/ha_tunnel_manager_telegram_known_hosts и его родительский каталог.",
+                "Проверь, что Home Assistant может создавать и изменять отдельный файл /config/zvertelegram_socks5_vps_known_hosts и его родительский каталог.",
                 raw,
             )
     if "host key verification failed" in text:

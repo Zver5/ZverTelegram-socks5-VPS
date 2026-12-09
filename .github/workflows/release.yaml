@@ -26,7 +26,7 @@ jobs:
 
           tag = os.environ["RELEASE_TAG"]
           manifest = json.loads(
-              Path("custom_components/ha_tunnel_manager_telegram/manifest.json").read_text()
+              Path("custom_components/zvertelegram_socks5_vps/manifest.json").read_text()
           )
           version = manifest["version"]
           if tag != f"v{version}":

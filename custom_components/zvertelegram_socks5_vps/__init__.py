@@ -1,4 +1,4 @@
-"""HA Tunnel Manager Telegram integration setup."""
+"""ZverTelegram SOCKS5 VPS integration setup."""
 
 from __future__ import annotations
 

@@ -11,7 +11,7 @@ import pytest
 MODULE_PATH = (
     Path(__file__).parents[1]
     / "custom_components"
-    / "ha_tunnel_manager_telegram"
+    / "zvertelegram_socks5_vps"
     / "notifications.py"
 )
 SPEC = importlib.util.spec_from_file_location("tunnel_notifications", MODULE_PATH)

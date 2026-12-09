@@ -13,7 +13,7 @@ import pytest
 DIAGNOSTICS_PATH = (
     Path(__file__).parents[1]
     / "custom_components"
-    / "ha_tunnel_manager_telegram"
+    / "zvertelegram_socks5_vps"
     / "diagnostics.py"
 )
 _SPEC = importlib.util.spec_from_file_location("tunnel_diagnostics", DIAGNOSTICS_PATH)

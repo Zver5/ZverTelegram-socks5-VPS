@@ -1,6 +1,6 @@
-"""Constants for HA Tunnel Manager Telegram."""
+"""Constants for ZverTelegram SOCKS5 VPS."""
 
-DOMAIN = "ha_tunnel_manager_telegram"
+DOMAIN = "zvertelegram_socks5_vps"
 
 CONF_SERVERS = "servers"
 CONF_USERNAME = "username"
@@ -20,4 +20,4 @@ DEFAULT_SOCKS_PORT = 1081
 DEFAULT_SSH_PORT = 22
 DEFAULT_CHECK_INTERVAL = 30
 
-KNOWN_HOSTS_FILE = "ha_tunnel_manager_telegram_known_hosts"
+KNOWN_HOSTS_FILE = "zvertelegram_socks5_vps_known_hosts"

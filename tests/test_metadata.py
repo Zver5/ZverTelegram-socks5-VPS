@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
-INTEGRATION = ROOT / "custom_components" / "ha_tunnel_manager_telegram"
+INTEGRATION = ROOT / "custom_components" / "zvertelegram_socks5_vps"
 
 
 def _key_tree(value: object) -> object:
@@ -38,7 +38,7 @@ def test_russian_translation_has_the_same_keys() -> None:
 def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     manifest = json.loads((INTEGRATION / "manifest.json").read_text(encoding="utf-8"))
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
-    assert manifest["domain"] == "ha_tunnel_manager_telegram"
+    assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert manifest["name"] == hacs["name"]
     assert manifest["version"] == "0.4.1"
     assert manifest["issue_tracker"].endswith("/issues")
@@ -70,10 +70,10 @@ def test_new_installation_does_not_contain_user_specific_vps_or_key_path() -> No
     assert 'DEFAULT_PRIVATE_KEY = ""' in constants
 
 
-def test_display_name_can_change_without_changing_integration_domain() -> None:
+def test_manifest_domain_matches_package_and_display_name() -> None:
     manifest = json.loads((INTEGRATION / "manifest.json").read_text(encoding="utf-8"))
     setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
-    assert manifest["domain"] == "ha_tunnel_manager_telegram"
+    assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert 'title="ZverTelegram SOCKS5 VPS"' in setup
 
 
