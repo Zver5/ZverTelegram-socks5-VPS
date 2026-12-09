@@ -62,6 +62,10 @@ def _schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 default=defaults.get(CONF_SOCKS_HOST, DEFAULT_SOCKS_HOST),
             ): str,
             vol.Required(
+                CONF_SOCKS_PORT,
+                default=defaults.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT),
+            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+            vol.Required(
                 CONF_SSH_PORT,
                 default=defaults.get(CONF_SSH_PORT, DEFAULT_SSH_PORT),
             ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
@@ -79,8 +83,14 @@ async def _validate_input(
     """Validate values before saving them; never perform network probes here."""
     errors: dict[str, str] = {}
     updated = dict(user_input)
-    # Fixed local endpoint; discard any legacy saved port.
-    updated[CONF_SOCKS_PORT] = DEFAULT_SOCKS_PORT
+    try:
+        socks_port = int(user_input.get(CONF_SOCKS_PORT, DEFAULT_SOCKS_PORT))
+        if not 1 <= socks_port <= 65535:
+            raise ValueError
+    except (TypeError, ValueError):
+        errors[CONF_SOCKS_PORT] = "invalid_socks_port"
+    else:
+        updated[CONF_SOCKS_PORT] = socks_port
 
     raw_servers = str(user_input.get(CONF_SERVERS, ""))
     servers = [line.strip() for line in raw_servers.splitlines() if line.strip()]
@@ -136,7 +146,7 @@ class TunnelManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        """Configure VPS targets and the fixed local SOCKS endpoint."""
+        """Configure VPS targets and the local SOCKS endpoint."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
