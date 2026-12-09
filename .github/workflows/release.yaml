@@ -45,5 +45,5 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          name: HA Telegram SOCKS5 Tunnel ${{ github.ref_name }}
+          name: ZverTelegram SOCKS5 VPS ${{ github.ref_name }}
           body_path: release_notes.md
