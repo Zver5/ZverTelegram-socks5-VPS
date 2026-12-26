@@ -222,7 +222,9 @@ def find_listener_processes(
         if len(fields) < 10 or fields[3] != "0A":
             continue
         local_address, local_port = fields[1].split(":")
-        if local_address == address and int(local_port, 16) == port:
+        # An IPv4 wildcard listener also occupies a specific IPv4 loopback
+        # address on the same port, so include 0.0.0.0 when finding conflicts.
+        if local_address in {address, "00000000"} and int(local_port, 16) == port:
             inodes.add(fields[9])
     if not inodes:
         return []
