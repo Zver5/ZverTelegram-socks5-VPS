@@ -63,35 +63,62 @@ def terminate_managed_process(
     if not process_matches(pid, start_time, expected_argv, proc_root):
         return False
 
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
+    # pidfd pins the kernel process identity, eliminating the PID-reuse race
+    # between checking /proc and sending a signal.
+    pidfd: int | None = None
+    if (
+        str(proc_root) == "/proc"
+        and hasattr(os, "pidfd_open")
+        and hasattr(signal, "pidfd_send_signal")
+    ):
+        try:
+            pidfd = os.pidfd_open(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
 
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    def send_process_signal(sig: int) -> None:
+        if pidfd is not None:
+            signal.pidfd_send_signal(pidfd, sig)
+        else:
+            os.kill(pid, sig)
+
+    try:
         if not process_matches(pid, start_time, expected_argv, proc_root):
             return True
-        time.sleep(0.1)
+        try:
+            send_process_signal(signal.SIGTERM)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
 
-    # Revalidate immediately before SIGKILL to avoid killing a reused PID.
-    if not process_matches(pid, start_time, expected_argv, proc_root):
-        return True
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not process_matches(pid, start_time, expected_argv, proc_root):
+                return True
+            time.sleep(0.1)
 
-    deadline = time.monotonic() + 1.0
-    while time.monotonic() < deadline:
+        # Revalidate before escalation; pidfd still targets only the original process.
         if not process_matches(pid, start_time, expected_argv, proc_root):
             return True
-        time.sleep(0.05)
-    return not process_matches(pid, start_time, expected_argv, proc_root)
+        try:
+            send_process_signal(signal.SIGKILL)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            if not process_matches(pid, start_time, expected_argv, proc_root):
+                return True
+            time.sleep(0.05)
+        return not process_matches(pid, start_time, expected_argv, proc_root)
+    finally:
+        if pidfd is not None:
+            os.close(pidfd)
 
 
 def process_owns_listener(
