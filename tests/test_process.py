@@ -26,6 +26,7 @@ SPEC.loader.exec_module(MODULE)
 
 read_process_identity = MODULE.read_process_identity
 process_matches = MODULE.process_matches
+process_identity_matches = MODULE.process_identity_matches
 terminate_managed_process = MODULE.terminate_managed_process
 find_listener_processes = MODULE.find_listener_processes
 process_owns_listener = MODULE.process_owns_listener
@@ -161,3 +162,26 @@ def test_termination_sends_sigterm_only_to_verified_process(
     monkeypatch.setattr(MODULE.os, "kill", fake_kill)
     assert terminate_managed_process(321, "98765", argv, proc_root=tmp_path)
     assert killed == [(321, signal.SIGTERM)]
+
+
+
+def test_process_identity_status_distinguishes_absent_and_reused_pids(
+    tmp_path: Path,
+) -> None:
+    argv = ["ssh", "-N", "-D", "127.0.0.1:1081", "root@vps"]
+    _write_process(tmp_path, 321, argv)
+
+    assert process_identity_matches(404, "98765", argv, tmp_path) is False
+    assert process_identity_matches(321, "98764", argv, tmp_path) is False
+    assert process_identity_matches(321, "98765", argv, tmp_path) is True
+
+
+def test_process_identity_status_fails_closed_when_proc_is_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    argv = ["ssh", "-N", "-D", "127.0.0.1:1081", "root@vps"]
+    _write_process(tmp_path, 321, argv)
+
+    monkeypatch.setattr(MODULE, "read_process_identity", lambda *_args: None)
+
+    assert process_identity_matches(321, "98765", argv, tmp_path) is None
