@@ -1657,7 +1657,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         _LOGGER.warning(
                             "Could not restore the persistent tunnel via VPS %s; "
                             "trying healthy fallback VPS %s",
-                            self._active_host,
+                            failed_active_host,
                             fallback_host,
                         )
                         await self._switch_to(fallback_host)
