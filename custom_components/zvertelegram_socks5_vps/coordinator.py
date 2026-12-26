@@ -49,6 +49,7 @@ from .host_keys import (
 from .notifications import TunnelOutageTracker
 from .process import (
     find_listener_processes,
+    process_identity_matches,
     process_matches,
     process_owns_listener,
     read_process_identity,
@@ -438,10 +439,19 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._active_process_store.async_remove()
             return True
 
-        matches = await self.hass.async_add_executor_job(
-            process_matches, pid, start_time, argv
+        identity_matches = await self.hass.async_add_executor_job(
+            process_identity_matches, pid, start_time, argv
         )
-        if not matches:
+        if identity_matches is None:
+            # /proc may be temporarily inaccessible. Preserve the only recovery
+            # record and refuse to launch another tunnel until identity is clear.
+            _LOGGER.error(
+                "Could not verify stale SSH process PID %s; preserving recovery "
+                "metadata and refusing to start another tunnel",
+                pid,
+            )
+            return False
+        if not identity_matches:
             # The process exited or the PID was reused. Never signal a mismatched PID.
             await self._active_process_store.async_remove()
             return True
