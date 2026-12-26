@@ -15,6 +15,7 @@ import getpass
 import importlib.util
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -931,23 +932,89 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             coordinator_module.TunnelManagerCoordinator._stop_active, coordinator
         )
         coordinator._handle_host_key_mismatch = AsyncMock()
-        coordinator._telegram_probe = AsyncMock(
-            return_value=(True, "HTTP/1.1 200 OK")
-        )
         coordinator._set_last_error = Mock()
         coordinator._clear_last_error = Mock()
 
+        payload = b"zvertelegram-ssh-socks5-integration"
+
+        def read_exact(connection: socket.socket, size: int) -> bytes:
+            data = bytearray()
+            while len(data) < size:
+                chunk = connection.recv(size - len(data))
+                if not chunk:
+                    raise ConnectionError("SOCKS5 peer closed the connection")
+                data.extend(chunk)
+            return bytes(data)
+
+        def socks5_echo(proxy_host: str, proxy_port: int, target_port: int) -> bool:
+            with socket.create_connection(
+                (proxy_host, proxy_port), timeout=5
+            ) as connection:
+                connection.settimeout(5)
+                connection.sendall(b"\\x05\\x01\\x00")
+                if read_exact(connection, 2) != b"\\x05\\x00":
+                    return False
+                request = (
+                    b"\\x05\\x01\\x00\\x01"
+                    + socket.inet_aton("127.0.0.1")
+                    + struct.pack("!H", target_port)
+                )
+                connection.sendall(request)
+                response = read_exact(connection, 4)
+                if response[0] != 5 or response[1] != 0:
+                    return False
+                if response[3] == 1:
+                    read_exact(connection, 4)
+                elif response[3] == 4:
+                    read_exact(connection, 16)
+                elif response[3] == 3:
+                    read_exact(connection, read_exact(connection, 1)[0])
+                else:
+                    return False
+                read_exact(connection, 2)
+                connection.sendall(payload)
+                return read_exact(connection, len(payload)) == payload
+
         async def exercise_tunnel() -> None:
-            assert await coordinator._start_active("127.0.0.1") is True
-            process = coordinator._active_process
-            assert process is not None and process.returncode is None
-            assert coordinator._active_host == "127.0.0.1"
-            assert coordinator_module.process_owns_listener(
-                process.pid, "127.0.0.1", socks_port
+            async def echo_handler(
+                reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+            ) -> None:
+                try:
+                    incoming = await reader.readexactly(len(payload))
+                    writer.write(incoming)
+                    await writer.drain()
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+
+            echo_server = await asyncio.start_server(
+                echo_handler, "127.0.0.1", 0
             )
-            assert await coordinator._stop_active() is True
-            assert process.returncode is not None
-            assert coordinator._active_process_store.async_remove.await_count == 1
+            target_port = int(echo_server.sockets[0].getsockname()[1])
+
+            async def probe_echo(
+                _host: str, proxy_host: str, proxy_port: int
+            ) -> tuple[bool, str]:
+                success = await asyncio.to_thread(
+                    socks5_echo, proxy_host, proxy_port, target_port
+                )
+                return success, "SOCKS5 forwarded TCP echo verified"
+
+            coordinator._telegram_probe = probe_echo
+            try:
+                assert await coordinator._start_active("127.0.0.1") is True
+                process = coordinator._active_process
+                assert process is not None and process.returncode is None
+                assert coordinator._active_host == "127.0.0.1"
+                assert coordinator_module.process_owns_listener(
+                    process.pid, "127.0.0.1", socks_port
+                )
+                assert await coordinator._stop_active() is True
+                assert process.returncode is not None
+                assert coordinator._active_process_store.async_remove.await_count == 1
+            finally:
+                echo_server.close()
+                await echo_server.wait_closed()
 
         asyncio.run(exercise_tunnel())
     finally:
