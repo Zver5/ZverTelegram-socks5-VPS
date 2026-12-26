@@ -1501,7 +1501,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # The temporary VPS probe can succeed even when the persistent
                 # SOCKS endpoint cannot be restarted. Do not treat that probe as
                 # proof that the configured local tunnel is back in service.
-                await self._switch_to(self._active_host)
+                failed_active_host = self._active_host
+                await self._switch_to(failed_active_host)
                 process_alive = (
                     self._active_process is not None
                     and self._active_process.returncode is None
@@ -1518,7 +1519,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         (
                             item["host"]
                             for item in statuses
-                            if item["telegram"] and item["host"] != self._active_host
+                            if item["telegram"] and item["host"] != failed_active_host
                         ),
                         None,
                     )
