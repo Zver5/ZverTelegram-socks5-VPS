@@ -123,7 +123,15 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._switch_state = "idle"
     coordinator._switch_target = None
     coordinator._switch_detail = None
-    coordinator._set_switch_state = Mock()
+
+    def set_switch_state(
+        state: str, target: str | None = None, detail: str | None = None
+    ) -> None:
+        coordinator._switch_state = state
+        coordinator._switch_target = target
+        coordinator._switch_detail = detail
+
+    coordinator._set_switch_state = Mock(side_effect=set_switch_state)
     coordinator._stop_active = AsyncMock()
     coordinator._start_active = AsyncMock()
     coordinator._publish_notification = Mock()
@@ -189,7 +197,8 @@ def test_failed_failover_restores_previous_vps(
     assert attempts == ["backup.example", "primary.example"]
     assert coordinator._active_host == "primary.example"
     assert coordinator._active_process is not None
-    assert coordinator._switch_state == "idle"
+    assert coordinator._switch_state == "error"
+    assert "восстановлен прежний VPS" in coordinator._switch_detail
     coordinator._set_switch_state.assert_any_call(
         "restoring",
         "primary.example",
@@ -257,5 +266,68 @@ def test_start_active_refuses_known_port_conflict_without_spawning_ssh(
     assert asyncio.run(coordinator._start_active("backup.example")) is False
     coordinator._start_forward.assert_not_awaited()
     coordinator._set_last_error.assert_called_once()
+    assert coordinator._active_process is None
+    assert coordinator._active_host is None
+
+
+
+def test_start_active_fails_closed_when_stale_process_cannot_be_stopped(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._active_process = None
+    coordinator._active_host = None
+    coordinator.hass = types.SimpleNamespace(
+        async_add_executor_job=AsyncMock()
+    )
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+    coordinator._recover_stale_active_process = AsyncMock(return_value=False)
+    coordinator._set_last_error = Mock()
+    coordinator._start_forward = AsyncMock()
+
+    assert asyncio.run(coordinator._start_active("backup.example")) is False
+    coordinator._recover_stale_active_process.assert_awaited_once()
+    coordinator._start_forward.assert_not_awaited()
+    coordinator._set_last_error.assert_called_once()
+    assert coordinator._active_process is None
+    assert coordinator._active_host is None
+
+
+def test_stop_active_preserves_recovery_record_if_child_may_still_run(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    process = types.SimpleNamespace(returncode=None, pid=456)
+    coordinator._active_process = process
+    coordinator._active_host = "primary.example"
+    coordinator._active_process_store = types.SimpleNamespace(
+        async_remove=AsyncMock()
+    )
+    coordinator._stop_process = AsyncMock()
+
+    asyncio.run(coordinator._stop_active())
+
+    coordinator._stop_process.assert_awaited_once_with(process)
+    coordinator._active_process_store.async_remove.assert_not_awaited()
+    assert coordinator._active_process is None
+    assert coordinator._active_host is None
+
+
+def test_stop_active_removes_recovery_record_only_after_child_exits(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    process = types.SimpleNamespace(returncode=0, pid=456)
+    coordinator._active_process = process
+    coordinator._active_host = "primary.example"
+    coordinator._active_process_store = types.SimpleNamespace(
+        async_remove=AsyncMock()
+    )
+    coordinator._stop_process = AsyncMock()
+
+    asyncio.run(coordinator._stop_active())
+
+    coordinator._active_process_store.async_remove.assert_awaited_once()
     assert coordinator._active_process is None
     assert coordinator._active_host is None
