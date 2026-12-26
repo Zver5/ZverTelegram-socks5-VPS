@@ -185,3 +185,26 @@ def test_process_identity_status_fails_closed_when_proc_is_unreadable(
     monkeypatch.setattr(MODULE, "read_process_identity", lambda *_args: None)
 
     assert process_identity_matches(321, "98765", argv, tmp_path) is None
+
+
+
+def test_listener_lookup_detects_ipv4_wildcard_bind_conflict(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "net").mkdir()
+    (tmp_path / "net" / "tcp").write_text(
+        "sl local_address rem_address st tx_queue tr retrnsmt uid timeout inode\n"
+        "0: 00000000:0439 00000000:0000 0A 00000000:00000000 00:00000000 "
+        "00000000 1000 0 4242\n",
+        encoding="ascii",
+    )
+    argv = ["python", "-m", "foreign_proxy"]
+    process_dir = _write_process(tmp_path, 321, argv)
+    (process_dir / "fd" / "5").symlink_to("socket:[4242]")
+
+    assert find_listener_processes("127.0.0.1", 1081, tmp_path) == [
+        {"pid": 321, "command": "python -m foreign_proxy"}
+    ]
+    # A wildcard listener is a conflict, not proof that our loopback SSH
+    # process owns the specifically configured 127.0.0.1 endpoint.
+    assert not process_owns_listener(321, "127.0.0.1", 1081, tmp_path)
