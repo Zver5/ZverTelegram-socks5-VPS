@@ -180,6 +180,8 @@ def test_local_socks_port_conflict_is_specific() -> None:
         "Configured SOCKS endpoint 127.0.0.1:1081 is already in use"
     )
     assert result["code"] == "socks_port_in_use"
+    assert "PID" in result["technical_detail"]
+    assert "штатно" in result["suggestion"]
 
 
 def test_ssh_connection_refused_is_specific() -> None:
