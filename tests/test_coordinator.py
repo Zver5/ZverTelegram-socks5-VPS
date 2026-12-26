@@ -1193,3 +1193,39 @@ def test_telegram_probe_does_not_retry_permanent_tls_failure(
 
     assert result == (False, "TLS certificate verification failed")
     coordinator._telegram_probe.assert_awaited_once()
+
+
+
+def test_telegram_probe_stops_retrying_when_ssh_process_exits(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._telegram_probe = AsyncMock(
+        side_effect=ConnectionError("SOCKS5 peer closed during method negotiation")
+    )
+    coordinator._probe_telegram_with_retry = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._probe_telegram_with_retry,
+        coordinator,
+    )
+    process = types.SimpleNamespace(returncode=255)
+
+    result = asyncio.run(
+        coordinator._probe_telegram_with_retry("127.0.0.1", 1081, process)
+    )
+
+    assert result[0] is False
+    coordinator._telegram_probe.assert_awaited_once()
+
+
+def test_ssh_arguments_ignore_user_ssh_configuration(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator.username = "root"
+    coordinator.private_key = "/config/ssh/test_key"
+    coordinator.ssh_port = 2222
+    coordinator.known_hosts = "/config/known_hosts"
+
+    args = coordinator._ssh_args("vps.example", "127.0.0.1:1081")
+
+    assert args[:4] == ["ssh", "-F", "/dev/null", "-N"]
