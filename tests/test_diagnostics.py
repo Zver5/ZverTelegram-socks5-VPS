@@ -177,7 +177,8 @@ def test_private_key_format_error_is_specific() -> None:
 
 def test_local_socks_port_conflict_is_specific() -> None:
     result = diagnose_ssh_error(
-        "Configured SOCKS endpoint 127.0.0.1:1081 is already in use"
+        "Configured SOCKS endpoint 127.0.0.1:1081 is already in use; "
+        "listener owner PID 123 (ssh -N -D)"
     )
     assert result["code"] == "socks_port_in_use"
     assert "PID" in result["technical_detail"]
