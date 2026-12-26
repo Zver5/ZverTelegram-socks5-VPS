@@ -4,6 +4,10 @@ Home Assistant is intentionally stubbed here: these tests exercise the real
 coordinator methods without requiring a full Home Assistant installation.
 """
 
+# Ruff's import sorter classifies pytest inconsistently with the test-only HA stubs.
+# Keep the explicit standard-library/third-party grouping below.
+# ruff: noqa: I001
+
 from __future__ import annotations
 
 import asyncio
