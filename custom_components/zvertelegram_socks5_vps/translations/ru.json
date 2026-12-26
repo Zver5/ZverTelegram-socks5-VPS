@@ -243,6 +243,7 @@
           "ssh_forward_start_timeout": "Не запустился локальный SOCKS5-порт",
           "ssh_process_stopped": "SSH-туннель остановился",
           "ssh_error_unknown": "Неизвестная ошибка SSH",
+          "integration_internal_error": "Внутренняя ошибка интеграции",
           "socks_port_in_use": "Локальный SOCKS5-порт уже занят",
           "socks_listener_unavailable": "Локальный SOCKS5-прокси недоступен",
           "socks_auth_failed": "Ошибка согласования SOCKS5",
