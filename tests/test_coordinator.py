@@ -318,13 +318,15 @@ def test_stop_active_preserves_recovery_record_if_child_may_still_run(
         async_remove=AsyncMock()
     )
     coordinator._stop_process = AsyncMock()
+    coordinator._set_last_error = Mock()
 
-    asyncio.run(coordinator._stop_active())
+    assert asyncio.run(coordinator._stop_active()) is False
 
     coordinator._stop_process.assert_awaited_once_with(process)
     coordinator._active_process_store.async_remove.assert_not_awaited()
-    assert coordinator._active_process is None
-    assert coordinator._active_host is None
+    assert coordinator._active_process is process
+    assert coordinator._active_host == "primary.example"
+    coordinator._set_last_error.assert_called_once()
 
 
 def test_stop_active_removes_recovery_record_only_after_child_exits(
@@ -342,7 +344,7 @@ def test_stop_active_removes_recovery_record_only_after_child_exits(
     )
     coordinator._stop_process = AsyncMock()
 
-    asyncio.run(coordinator._stop_active())
+    assert asyncio.run(coordinator._stop_active()) is True
 
     coordinator._active_process_store.async_remove.assert_awaited_once()
     assert coordinator._active_process is None
@@ -651,3 +653,31 @@ def test_temporary_probe_rejects_listener_not_owned_by_its_ssh_process(
     assert result["telegram"] is False
     coordinator._telegram_probe.assert_not_awaited()
     coordinator._stop_process.assert_awaited_once_with(process)
+
+
+
+def test_switch_aborts_if_previous_ssh_process_cannot_be_stopped(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+    coordinator._stop_active = AsyncMock(return_value=False)
+    coordinator._start_active = AsyncMock(return_value=True)
+    coordinator._last_error_info = {
+        "code": "integration_internal_error",
+        "message": "SSH process could not be stopped",
+        "technical_detail": "permission denied",
+    }
+
+    assert asyncio.run(
+        coordinator._switch_to("backup.example", reason="manual")
+    ) is False
+
+    coordinator._stop_active.assert_awaited_once()
+    coordinator._start_active.assert_not_awaited()
+    assert coordinator._active_host == "primary.example"
+    assert coordinator._active_process is not None
+    assert coordinator._switch_state == "error"
+    coordinator._publish_notification.assert_called_once()
