@@ -1086,6 +1086,28 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.async_request_refresh()
         return recovered
 
+    async def async_run_diagnostics(self) -> list[dict[str, Any]]:
+        """Probe every configured VPS without changing the active tunnel."""
+        async with self._operation_lock:
+            if self._shutdown:
+                return []
+            await self._prepare_known_hosts()
+            results: list[dict[str, Any]] = []
+            for index, host in enumerate(self.servers):
+                # _probe_server uses a temporary loopback port and always stops only
+                # its own SSH child. The fixed SOCKS endpoint remains untouched.
+                result = await self._probe_server(host, index)
+                results.append(result)
+                _LOGGER.info(
+                    "On-demand diagnostic VPS %s (%s): state=%s ssh=%s telegram=%s",
+                    index + 1,
+                    host,
+                    result.get("state"),
+                    result.get("ssh"),
+                    result.get("telegram"),
+                )
+            return results
+
     async def async_check_now(self) -> None:
         """Run all VPS health checks immediately."""
         if not self._shutdown:
