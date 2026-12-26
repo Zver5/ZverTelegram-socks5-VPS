@@ -1672,13 +1672,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._consecutive_failures = 0
                 if (
                     self._manual_server is None
+                    and self.servers
                     and self._active_host != self.servers[0]
                     and primary_ok
                 ):
                     if self._primary_healthy_since is None:
                         self._primary_healthy_since = now
                     elif now - self._primary_healthy_since >= FAILBACK_STABLE_SECONDS:
-                        await self._switch_to(self.servers[0])
+                        if not await self._switch_to(self.servers[0]):
+                            # A failed failback must not be retried every refresh;
+                            # require another full stability window before trying.
+                            self._primary_healthy_since = now
                 else:
                     self._primary_healthy_since = None
             else:
@@ -1719,11 +1723,16 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         active_row = (
             status_by_host.get(self._active_host) if self._active_host else None
         )
-        if active_process_running and self._active_host:
+        if active_process_running and self._active_host in self.servers:
             active_index = self.servers.index(self._active_host)
             if self._active_process is not initial_active_process or active_row is None:
                 active_row = await self._check_active(self._active_host, active_index)
                 statuses[active_index] = active_row
+        elif active_process_running and self._active_host:
+            _LOGGER.error(
+                "Active SSH tunnel references VPS %s, which is no longer configured",
+                self._active_host,
+            )
 
         for item in statuses:
             pending = self._pending_host_keys.get(item["host"])
