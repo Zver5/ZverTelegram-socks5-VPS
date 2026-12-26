@@ -11,8 +11,13 @@ coordinator methods without requiring a full Home Assistant installation.
 from __future__ import annotations
 
 import asyncio
+import getpass
 import importlib.util
+import shutil
+import socket
+import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -796,3 +801,157 @@ def test_failed_failback_waits_for_a_new_stability_window(
     assert coordinator._primary_healthy_since >= first_attempt_time
     assert coordinator._active_host == "backup.example"
     assert coordinator._active_process.returncode is None
+
+
+
+def test_real_openssh_dynamic_forward_is_started_and_stopped(
+    coordinator_module: types.ModuleType, tmp_path: Path
+) -> None:
+    sshd = shutil.which("sshd") or "/usr/sbin/sshd"
+    if sys.platform != "linux" or not Path(sshd).exists() or not shutil.which("sudo"):
+        pytest.skip("A privileged local OpenSSH server is required")
+
+    username = getpass.getuser()
+    client_key = tmp_path / "client_key"
+    host_key = tmp_path / "host_key"
+    authorized_keys = tmp_path / "authorized_keys"
+    known_hosts = tmp_path / "known_hosts"
+    pid_file = tmp_path / "sshd.pid"
+    config_file = tmp_path / "sshd_config"
+
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(client_key)],
+        check=True,
+    )
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(host_key)],
+        check=True,
+    )
+    authorized_keys.write_text(
+        client_key.with_suffix(".pub").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    authorized_keys.chmod(0o600)
+    known_hosts.touch(mode=0o600)
+    known_hosts.chmod(0o600)
+
+    def free_port() -> int:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            return int(listener.getsockname()[1])
+
+    ssh_port = free_port()
+    socks_port = free_port()
+    config_file.write_text(
+        "\n".join(
+            [
+                f"Port {ssh_port}",
+                "ListenAddress 127.0.0.1",
+                f"HostKey {host_key}",
+                f"PidFile {pid_file}",
+                f"AuthorizedKeysFile {authorized_keys}",
+                "PasswordAuthentication no",
+                "KbdInteractiveAuthentication no",
+                "UsePAM no",
+                "PermitRootLogin no",
+                "PubkeyAuthentication yes",
+                "StrictModes no",
+                f"AllowUsers {username}",
+                "AllowTcpForwarding yes",
+                "GatewayPorts no",
+                "PermitOpen any",
+                "UseDNS no",
+                "LogLevel ERROR",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    subprocess.run(["sudo", "-n", "mkdir", "-p", "/run/sshd"], check=True)
+    subprocess.run(["sudo", "-n", sshd, "-t", "-f", str(config_file)], check=True)
+    subprocess.run(["sudo", "-n", sshd, "-f", str(config_file)], check=True)
+
+    try:
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if pid_file.exists():
+                try:
+                    with socket.create_connection(
+                        ("127.0.0.1", ssh_port), timeout=0.2
+                    ):
+                        break
+                except OSError:
+                    pass
+            time.sleep(0.1)
+        else:
+            pytest.fail("The temporary OpenSSH server did not start")
+
+        coordinator = _bare_coordinator(coordinator_module)
+        coordinator.servers = ["127.0.0.1"]
+        coordinator._active_host = None
+        coordinator._active_process = None
+        coordinator.private_key = str(client_key)
+        coordinator.username = username
+        coordinator.ssh_port = ssh_port
+        coordinator.known_hosts = str(known_hosts)
+        coordinator.socks_host = "127.0.0.1"
+        coordinator.socks_port = socks_port
+        coordinator._forward_stderr_tasks = {}
+        coordinator._forward_stderr_buffers = {}
+        coordinator.hass = types.SimpleNamespace(
+            async_add_executor_job=AsyncMock(
+                side_effect=lambda function, *args: function(*args)
+            )
+        )
+        coordinator._active_process_store = types.SimpleNamespace(
+            async_load=AsyncMock(return_value=None),
+            async_save=AsyncMock(),
+            async_remove=AsyncMock(),
+        )
+        coordinator._recover_stale_active_process = types.MethodType(
+            coordinator_module.TunnelManagerCoordinator._recover_stale_active_process,
+            coordinator,
+        )
+        coordinator._start_forward = types.MethodType(
+            coordinator_module.TunnelManagerCoordinator._start_forward, coordinator
+        )
+        coordinator._wait_for_listener = types.MethodType(
+            coordinator_module.TunnelManagerCoordinator._wait_for_listener, coordinator
+        )
+        coordinator._stop_process = types.MethodType(
+            coordinator_module.TunnelManagerCoordinator._stop_process, coordinator
+        )
+        coordinator._stop_active = types.MethodType(
+            coordinator_module.TunnelManagerCoordinator._stop_active, coordinator
+        )
+        coordinator._handle_host_key_mismatch = AsyncMock()
+        coordinator._telegram_probe = AsyncMock(
+            return_value=(True, "HTTP/1.1 200 OK")
+        )
+        coordinator._set_last_error = Mock()
+        coordinator._clear_last_error = Mock()
+
+        async def exercise_tunnel() -> None:
+            assert await coordinator._start_active("127.0.0.1") is True
+            process = coordinator._active_process
+            assert process is not None and process.returncode is None
+            assert coordinator._active_host == "127.0.0.1"
+            assert await coordinator_module.process_owns_listener(
+                process.pid, "127.0.0.1", socks_port
+            )
+            assert await coordinator._stop_active() is True
+            assert process.returncode is not None
+            assert coordinator._active_process_store.async_remove.await_count == 1
+
+        asyncio.run(exercise_tunnel())
+    finally:
+        if pid_file.exists():
+            try:
+                sshd_pid = pid_file.read_text(encoding="ascii").strip()
+                if sshd_pid.isdigit():
+                    subprocess.run(
+                        ["sudo", "-n", "kill", "-TERM", sshd_pid], check=False
+                    )
+            except OSError:
+                pass
