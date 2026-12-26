@@ -33,7 +33,12 @@ from .const import (
     DOMAIN,
     KNOWN_HOSTS_FILE,
 )
-from .diagnostics import diagnose_ssh_error, diagnose_telegram_error, format_error
+from .diagnostics import (
+    diagnose_internal_error,
+    diagnose_ssh_error,
+    diagnose_telegram_error,
+    format_error,
+)
 from .host_keys import (
     HostKeyScanError,
     HostKeyUpdateError,
@@ -666,6 +671,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 technical_detail=diagnostic["technical_detail"],
             )
             return result
+        except Exception as err:  # noqa: BLE001 - expose unexpected probe failures
+            _LOGGER.exception("Unexpected error while probing VPS %s", host)
+            diagnostic = diagnose_internal_error("probe", f"{type(err).__name__}: {err}")
+            result.update(
+                state=diagnostic["code"],
+                detail=diagnostic["message"],
+                error_code=diagnostic["code"],
+                suggestion=diagnostic["suggestion"],
+                technical_detail=diagnostic["technical_detail"],
+            )
+            return result
         finally:
             await self._stop_process(process)
             result["check_duration_ms"] = round(
@@ -713,9 +729,26 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return result
         probe_started = time.perf_counter()
-        telegram_ok, detail = await self._telegram_probe(
-            self.socks_host, self.socks_port
-        )
+        try:
+            telegram_ok, detail = await self._telegram_probe(
+                self.socks_host, self.socks_port
+            )
+        except Exception as err:  # noqa: BLE001 - report unexpected probe failures
+            _LOGGER.exception("Unexpected error while checking active VPS %s", host)
+            diagnostic = diagnose_internal_error(
+                "active_probe", f"{type(err).__name__}: {err}"
+            )
+            result.update(
+                state=diagnostic["code"],
+                detail=diagnostic["message"],
+                error_code=diagnostic["code"],
+                suggestion=diagnostic["suggestion"],
+                technical_detail=diagnostic["technical_detail"],
+            )
+            result["check_duration_ms"] = round(
+                (time.perf_counter() - started_at) * 1000, 1
+            )
+            return result
         result["telegram_probe_duration_ms"] = round(
             (time.perf_counter() - probe_started) * 1000, 1
         )
@@ -1067,6 +1100,18 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         probe.get("detail"),
                         probe.get("technical_detail"),
                     )
+                    self._publish_notification(
+                        "manual_switch_failed",
+                        "Не удалось переключиться на выбранный VPS",
+                        f"VPS: `{host}`.\n\n"
+                        f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
+                        f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
+                        f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
+                        f"manual_switch_{self.entry.entry_id}",
+                        target_server=host,
+                        error_code=probe.get("error_code"),
+                        suggestion=probe.get("suggestion"),
+                    )
                     switched = False
                 else:
                     switched = await self._switch_to(host, reason="manual")
@@ -1102,6 +1147,18 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.warning(
                         "Primary VPS %s is not healthy yet; automatic selection remains enabled",
                         primary,
+                    )
+                    self._publish_notification(
+                        "primary_vps_unavailable",
+                        "Основной VPS пока недоступен",
+                        f"Основной VPS: `{primary}`.\n\n"
+                        f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
+                        f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
+                        f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
+                        f"primary_vps_{self.entry.entry_id}",
+                        target_server=primary,
+                        error_code=probe.get("error_code"),
+                        suggestion=probe.get("suggestion"),
                     )
                     switched = False
         await self.async_request_refresh()
