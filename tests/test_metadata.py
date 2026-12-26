@@ -42,6 +42,12 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     assert manifest["name"] == hacs["name"]
     assert manifest["version"] == "0.4.9"
     assert manifest["issue_tracker"].endswith("/issues")
+    russian_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    english_readme = (ROOT / "README_EN.md").read_text(encoding="utf-8")
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"**Версия:** {manifest['version']}" in russian_readme
+    assert f"**Version:** {manifest['version']}" in english_readme
+    assert f"## {manifest['version']}" in changelog
 
 
 def test_dedicated_error_sensor_is_present_in_both_languages() -> None:
