@@ -613,3 +613,41 @@ def test_recovery_keeps_record_when_live_process_identity_is_unverifiable(
 
     assert asyncio.run(coordinator._recover_stale_active_process()) is False
     coordinator._active_process_store.async_remove.assert_not_awaited()
+
+
+
+def test_temporary_probe_rejects_listener_not_owned_by_its_ssh_process(
+    coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._probe_server = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._probe_server, coordinator
+    )
+    process = types.SimpleNamespace(pid=321, returncode=None)
+    coordinator.hass = types.SimpleNamespace(
+        async_add_executor_job=AsyncMock(
+            side_effect=lambda function, *args: function(*args)
+        )
+    )
+    coordinator._start_forward = AsyncMock(return_value=process)
+    coordinator._wait_for_listener = AsyncMock(return_value=(True, None))
+    coordinator._handle_host_key_mismatch = AsyncMock()
+    coordinator._telegram_probe = AsyncMock(return_value=(True, "HTTP/1.1 200 OK"))
+    coordinator._stop_process = AsyncMock()
+
+    monkeypatch.setattr(coordinator_module, "_free_local_port", lambda: 12345)
+    monkeypatch.setattr(
+        coordinator_module, "process_owns_listener", lambda *_args: False
+    )
+    monkeypatch.setattr(
+        coordinator_module,
+        "find_listener_processes",
+        lambda *_args: [{"pid": 999, "command": "foreign-proxy"}],
+    )
+
+    result = asyncio.run(coordinator._probe_server("backup.example", 1))
+
+    assert result["error_code"] == "socks_port_in_use"
+    assert result["telegram"] is False
+    coordinator._telegram_probe.assert_not_awaited()
+    coordinator._stop_process.assert_awaited_once_with(process)
