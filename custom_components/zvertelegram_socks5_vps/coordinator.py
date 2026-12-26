@@ -1498,12 +1498,43 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and self._active_process.returncode is None
             )
             if not process_alive and active_ok:
+                # The temporary VPS probe can succeed even when the persistent
+                # SOCKS endpoint cannot be restarted. Do not treat that probe as
+                # proof that the configured local tunnel is back in service.
                 await self._switch_to(self._active_host)
                 process_alive = (
                     self._active_process is not None
                     and self._active_process.returncode is None
                 )
                 active_ok = process_alive
+
+                # If the former active VPS passed its temporary probe but could
+                # not reclaim the persistent endpoint, try another healthy VPS.
+                # This is especially important after a transient local bind or
+                # SSH-forward startup failure: otherwise the coordinator would
+                # keep retrying the same host while an alternative is available.
+                if not process_alive:
+                    fallback_host = next(
+                        (
+                            item["host"]
+                            for item in statuses
+                            if item["telegram"] and item["host"] != self._active_host
+                        ),
+                        None,
+                    )
+                    if fallback_host:
+                        _LOGGER.warning(
+                            "Could not restore the persistent tunnel via VPS %s; "
+                            "trying healthy fallback VPS %s",
+                            self._active_host,
+                            fallback_host,
+                        )
+                        await self._switch_to(fallback_host)
+                        process_alive = (
+                            self._active_process is not None
+                            and self._active_process.returncode is None
+                        )
+                        active_ok = process_alive
             primary_ok = bool(statuses and statuses[0]["telegram"])
 
             if active_ok:
