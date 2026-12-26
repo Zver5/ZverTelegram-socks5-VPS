@@ -1046,11 +1046,11 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 (proxy_host, proxy_port), timeout=5
             ) as connection:
                 connection.settimeout(5)
-                connection.sendall(b"\\x05\\x01\\x00")
-                if read_exact(connection, 2, "method negotiation") != b"\\x05\\x00":
+                connection.sendall(b"\x05\x01\x00")
+                if read_exact(connection, 2, "method negotiation") != b"\x05\x00":
                     return False
                 request = (
-                    b"\\x05\\x01\\x00\\x01"
+                    b"\x05\x01\x00\x01"
                     + socket.inet_aton("127.0.0.1")
                     + struct.pack("!H", target_port)
                 )
