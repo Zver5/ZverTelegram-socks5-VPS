@@ -1005,6 +1005,14 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
         coordinator._start_forward = types.MethodType(
             coordinator_module.TunnelManagerCoordinator._start_forward, coordinator
         )
+        original_ssh_args = coordinator._ssh_args
+
+        def verbose_ssh_args(host: str, bind_host: str, bind_port: int) -> list[str]:
+            args = original_ssh_args(host, bind_host, bind_port)
+            args.insert(1, "-vvv")
+            return args
+
+        coordinator._ssh_args = verbose_ssh_args
         coordinator._wait_for_listener = types.MethodType(
             coordinator_module.TunnelManagerCoordinator._wait_for_listener, coordinator
         )
