@@ -411,17 +411,26 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pid = int(record["pid"])
             start_time = str(record["start_time"])
             host = str(record["host"])
+            username = str(record["username"])
+            bind_host = str(record["bind_host"])
+            port = int(record["port"])
             argv = record["argv"]
+            forward_index = argv.index("-D") if isinstance(argv, list) else -1
             if (
                 pid <= 1
                 or not host
+                or not username
+                or bind_host != "127.0.0.1"
+                or not 1 <= port <= 65535
                 or not isinstance(argv, list)
                 or not argv
                 or not all(isinstance(item, str) for item in argv)
                 or argv[0] != "ssh"
                 or "-N" not in argv
-                or "-D" not in argv
-                or f"{self.username}@{host}" != argv[-1]
+                or forward_index < 0
+                or forward_index + 1 >= len(argv)
+                or argv[forward_index + 1] != f"{bind_host}:{port}"
+                or f"{username}@{host}" != argv[-1]
                 or f"UserKnownHostsFile={self.known_hosts}" not in argv
             ):
                 raise ValueError("Invalid managed SSH process record")
@@ -846,9 +855,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "pid": process.pid,
                     "start_time": identity["start_time"],
                     "host": host,
-                    "argv": self._ssh_args(
-                        host, f"{self.socks_host}:{self.socks_port}"
-                    ),
+                    "username": self.username,
+                    "bind_host": self.socks_host,
+                    "port": self.socks_port,
+                    "argv": identity["argv"],
                 }
             )
 
