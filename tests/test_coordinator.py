@@ -278,6 +278,9 @@ def test_start_active_fails_closed_when_stale_process_cannot_be_stopped(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
+    coordinator._start_active = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._start_active, coordinator
+    )
     coordinator._active_process = None
     coordinator._active_host = None
     coordinator.hass = types.SimpleNamespace(
@@ -301,6 +304,9 @@ def test_stop_active_preserves_recovery_record_if_child_may_still_run(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
+    coordinator._stop_active = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._stop_active, coordinator
+    )
     process = types.SimpleNamespace(returncode=None, pid=456)
     coordinator._active_process = process
     coordinator._active_host = "primary.example"
@@ -321,6 +327,9 @@ def test_stop_active_removes_recovery_record_only_after_child_exits(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
+    coordinator._stop_active = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._stop_active, coordinator
+    )
     process = types.SimpleNamespace(returncode=0, pid=456)
     coordinator._active_process = process
     coordinator._active_host = "primary.example"
