@@ -224,9 +224,10 @@ def test_failed_failover_and_failed_restore_leave_no_false_active_state(
     coordinator = _bare_coordinator(coordinator_module)
     attempts: list[str] = []
 
-    async def stop_old() -> None:
+    async def stop_old() -> bool:
         coordinator._active_host = None
         coordinator._active_process = None
+        return True
 
     async def fail_start(host: str) -> bool:
         attempts.append(host)
