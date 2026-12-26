@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-import pytest
 import sys
 import types
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
+
+import pytest
 
 
 ROOT = Path(__file__).parents[1]
