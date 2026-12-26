@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 import shutil
 import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -115,6 +117,33 @@ def test_termination_refuses_pid_reuse_or_command_mismatch(
         321, "98765", argv + ["not-ours"], proc_root=tmp_path
     )
     assert killed == []
+
+
+@pytest.mark.parametrize("ignore_sigterm", [False, True])
+def test_termination_handles_a_real_process_and_sigkill_escalation(
+    ignore_sigterm: bool,
+) -> None:
+    code = "import signal, time; "
+    if ignore_sigterm:
+        code += "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+    code += "time.sleep(60)"
+    child = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        if ignore_sigterm:
+            time.sleep(0.1)
+        identity = read_process_identity(child.pid)
+        assert identity is not None
+        assert terminate_managed_process(
+            child.pid,
+            identity["start_time"],
+            identity["argv"],
+            timeout=0.1,
+        )
+        assert child.wait(timeout=2) is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=2)
 
 
 def test_termination_sends_sigterm_only_to_verified_process(
