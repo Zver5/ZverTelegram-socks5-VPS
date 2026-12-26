@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import os
 import shutil
 import socket
 import struct
@@ -808,6 +809,8 @@ def test_failed_failback_waits_for_a_new_stability_window(
 def test_real_openssh_dynamic_forward_is_started_and_stopped(
     coordinator_module: types.ModuleType, tmp_path: Path
 ) -> None:
+    if os.environ.get("RUN_SSH_INTEGRATION") != "1":
+        pytest.skip("Run this privileged test in the dedicated OpenSSH CI job")
     sshd = shutil.which("sshd") or "/usr/sbin/sshd"
     if sys.platform != "linux" or not Path(sshd).exists() or not shutil.which("sudo"):
         pytest.skip("A privileged local OpenSSH server is required")
