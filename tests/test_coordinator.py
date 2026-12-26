@@ -149,10 +149,11 @@ def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
     coordinator = _bare_coordinator(coordinator_module)
     calls: list[str] = []
 
-    async def stop_old() -> None:
+    async def stop_old() -> bool:
         calls.append("stop")
         coordinator._active_host = None
         coordinator._active_process = None
+        return True
 
     async def start_new(host: str) -> bool:
         calls.append(f"start:{host}")
@@ -180,9 +181,10 @@ def test_failed_failover_restores_previous_vps(
     coordinator = _bare_coordinator(coordinator_module)
     attempts: list[str] = []
 
-    async def stop_old() -> None:
+    async def stop_old() -> bool:
         coordinator._active_host = None
         coordinator._active_process = None
+        return True
 
     async def start(host: str) -> bool:
         attempts.append(host)
