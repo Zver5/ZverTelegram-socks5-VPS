@@ -244,7 +244,6 @@
           "ssh_process_stopped": "SSH tunnel process stopped",
           "ssh_error_unknown": "Unknown SSH error",
           "integration_internal_error": "Internal integration error",
-          "integration_internal_error": "Internal integration error",
           "socks_port_in_use": "Local SOCKS5 port is already in use",
           "socks_listener_unavailable": "Local SOCKS5 proxy unavailable",
           "socks_auth_failed": "SOCKS5 negotiation failed",
