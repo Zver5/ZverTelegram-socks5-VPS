@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -44,7 +46,10 @@ async def async_setup_entry(
         if obsolete or stale_confirmation:
             registry.async_remove(registered.entity_id)
 
-    async_add_entities([TunnelManagerButton(coordinator, entry, "restart_tunnel")])
+    async_add_entities([
+        TunnelManagerButton(coordinator, entry, "restart_tunnel"),
+        TunnelManagerButton(coordinator, entry, "run_diagnostics"),
+    ])
 
     pending_entities: dict[str, TunnelManagerButton] = {}
 
@@ -84,6 +89,8 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
         self.button_type = button_type
         self.host = host
         self._last_result: str | None = None
+        self._last_report: str | None = None
+        self._last_checked: str | None = None
         suffix = f"_{index + 1}" if index is not None else ""
         self._attr_unique_id = f"{entry.entry_id}_button_{button_type}{suffix}"
         self._attr_translation_key = button_type
@@ -95,6 +102,7 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
         self._attr_icon = {
             "restart_tunnel": "mdi:restart",
             "confirm_host_key": "mdi:shield-check",
+            "run_diagnostics": "mdi:stethoscope",
         }[button_type]
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
@@ -122,6 +130,8 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
             "vps": self.host or self.coordinator.data.get("active_server")
             if self.coordinator.data
             else self.host,
+            "last_checked": self._last_checked,
+            "diagnostic_report": self._last_report,
         }
 
     async def async_press(self) -> None:
@@ -130,6 +140,29 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
             succeeded = await self.coordinator.async_restart_tunnel()
         elif self.button_type == "confirm_host_key" and self.host is not None:
             succeeded = await self.coordinator.async_confirm_host_key(self.host)
+        elif self.button_type == "run_diagnostics":
+            results = await self.coordinator.async_run_diagnostics()
+            succeeded = bool(results) and all(item.get("telegram") for item in results)
+            self._last_report = json.dumps(
+                [
+                    {
+                        "vps": f"VPS {index + 1}",
+                        "state": item.get("state"),
+                        "message": item.get("detail"),
+                        "suggestion": item.get("suggestion"),
+                        "ssh": bool(item.get("ssh")),
+                        "telegram": bool(item.get("telegram")),
+                        "check_duration_ms": item.get("check_duration_ms"),
+                    }
+                    for index, item in enumerate(results)
+                ],
+                ensure_ascii=False,
+            )
+            self._last_result = "success" if succeeded else "issues_found"
+            self._last_checked = dt_util.utcnow().isoformat()
+            self._attr_last_pressed = dt_util.utcnow()
+            self.async_write_ha_state()
+            return
         else:
             succeeded = False
         self._last_result = "success" if succeeded else "failed"
