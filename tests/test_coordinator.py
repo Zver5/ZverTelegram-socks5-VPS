@@ -482,3 +482,87 @@ def test_local_socks_port_conflict_does_not_trigger_vps_failover(
     assert data["tunnel_running"] is False
     assert data["last_error_code"] == "socks_port_in_use"
     coordinator._check_active.assert_not_awaited()
+
+
+
+def test_automatic_failover_waits_for_threshold_then_switches_to_backup(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._consecutive_failures = 0
+    coordinator._primary_healthy_since = None
+    coordinator._manual_server = None
+    coordinator._server_error_signatures = {}
+    coordinator._pending_host_keys = {}
+    coordinator._last_error = None
+    coordinator._last_error_info = None
+    coordinator._last_error_signature = None
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+    coordinator._prepare_known_hosts = AsyncMock()
+    coordinator._update_outage_notification = AsyncMock()
+    coordinator._set_last_error = Mock()
+    coordinator._clear_last_error = Mock()
+    coordinator._outage_tracker = types.SimpleNamespace(
+        update=Mock(return_value=None)
+    )
+
+    primary_failure = {
+        "host": "primary.example",
+        "label": "Основной",
+        "priority": 1,
+        "ssh": True,
+        "telegram": False,
+        "state": "telegram_timeout",
+        "detail": "Telegram probe timed out",
+        "error_code": "telegram_timeout",
+        "suggestion": "Check the VPS network",
+        "technical_detail": "timeout",
+        "telegram_probe_duration_ms": 8000.0,
+        "check_duration_ms": 8010.0,
+    }
+    backup_healthy = {
+        "host": "backup.example",
+        "label": "Резервный №1",
+        "priority": 2,
+        "ssh": True,
+        "telegram": True,
+        "state": "telegram_available",
+        "detail": "HTTP/1.1 200 OK",
+        "error_code": None,
+        "suggestion": None,
+        "technical_detail": None,
+        "telegram_probe_duration_ms": 10.0,
+        "check_duration_ms": 20.0,
+    }
+    coordinator._check_active = AsyncMock(
+        side_effect=[
+            primary_failure,
+            primary_failure,
+            backup_healthy,
+        ]
+    )
+    coordinator._probe_server = AsyncMock(return_value=backup_healthy)
+    switch_attempts: list[str] = []
+
+    async def switch(host: str) -> bool:
+        switch_attempts.append(host)
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(
+            returncode=None, pid=456
+        )
+        return True
+
+    coordinator._switch_to = AsyncMock(side_effect=switch)
+
+    first = asyncio.run(coordinator._async_update_data_locked())
+    assert first["active_server"] == "primary.example"
+    assert first["status"] == "degraded"
+    assert coordinator._consecutive_failures == 1
+    assert switch_attempts == []
+
+    second = asyncio.run(coordinator._async_update_data_locked())
+    assert switch_attempts == ["backup.example"]
+    assert second["active_server"] == "backup.example"
+    assert second["status"] == "connected"
+    assert second["tunnel_running"] is True
