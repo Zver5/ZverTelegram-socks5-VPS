@@ -6,6 +6,7 @@ coordinator methods without requiring a full Home Assistant installation.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
 import types
@@ -130,8 +131,7 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     return coordinator
 
 
-@pytest.mark.asyncio
-async def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
+def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
@@ -153,7 +153,7 @@ async def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
     coordinator._stop_active.side_effect = stop_old
     coordinator._start_active.side_effect = start_new
 
-    assert await coordinator._switch_to("backup.example") is True
+    assert asyncio.run(coordinator._switch_to("backup.example")) is True
     assert calls == ["stop", "start:backup.example"]
     assert coordinator._active_host == "backup.example"
     assert coordinator._switch_count == 1
@@ -162,8 +162,7 @@ async def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
     coordinator._publish_notification.assert_called_once()
 
 
-@pytest.mark.asyncio
-async def test_failed_failover_restores_previous_vps(
+def test_failed_failover_restores_previous_vps(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
@@ -186,7 +185,7 @@ async def test_failed_failover_restores_previous_vps(
     coordinator._stop_active.side_effect = stop_old
     coordinator._start_active.side_effect = start
 
-    assert await coordinator._switch_to("backup.example") is False
+    assert asyncio.run(coordinator._switch_to("backup.example")) is False
     assert attempts == ["backup.example", "primary.example"]
     assert coordinator._active_host == "primary.example"
     assert coordinator._active_process is not None
@@ -204,8 +203,7 @@ async def test_failed_failover_restores_previous_vps(
     coordinator._publish_notification.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_failed_failover_and_failed_restore_leave_no_false_active_state(
+def test_failed_failover_and_failed_restore_leave_no_false_active_state(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
@@ -222,7 +220,7 @@ async def test_failed_failover_and_failed_restore_leave_no_false_active_state(
     coordinator._stop_active.side_effect = stop_old
     coordinator._start_active.side_effect = fail_start
 
-    assert await coordinator._switch_to("backup.example") is False
+    assert asyncio.run(coordinator._switch_to("backup.example")) is False
     assert attempts == ["backup.example", "primary.example"]
     assert coordinator._active_host is None
     assert coordinator._active_process is None
@@ -233,8 +231,7 @@ async def test_failed_failover_and_failed_restore_leave_no_false_active_state(
     )
 
 
-@pytest.mark.asyncio
-async def test_start_active_refuses_known_port_conflict_without_spawning_ssh(
+def test_start_active_refuses_known_port_conflict_without_spawning_ssh(
     coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
@@ -257,7 +254,7 @@ async def test_start_active_refuses_known_port_conflict_without_spawning_ssh(
 
     monkeypatch.setattr(coordinator_module, "_assert_local_port_free", port_is_busy)
 
-    assert await coordinator._start_active("backup.example") is False
+    assert asyncio.run(coordinator._start_active("backup.example")) is False
     coordinator._start_forward.assert_not_awaited()
     coordinator._set_last_error.assert_called_once()
     assert coordinator._active_process is None
