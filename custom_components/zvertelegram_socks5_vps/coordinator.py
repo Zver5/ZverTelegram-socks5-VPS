@@ -1470,6 +1470,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         status_by_host = {item["host"]: item for item in statuses}
         now = time.monotonic()
+        # Do not retry the same VPS multiple times during one refresh cycle.
+        attempted_hosts: set[str] = set()
 
         if self._active_host is None:
             candidates = statuses
@@ -1480,7 +1482,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             for candidate in candidates:
                 if candidate["telegram"]:
+                    attempted_hosts.add(candidate["host"])
                     if await self._start_active(candidate["host"]):
+                        break
+                    if (
+                        self._last_error_info
+                        and self._last_error_info.get("code") == "socks_port_in_use"
+                    ):
+                        # The fixed local endpoint is shared by every VPS.
+                        # Trying another server cannot resolve this local conflict.
                         break
         else:
             preferred_status = status_by_host.get(self._manual_server)
@@ -1490,6 +1500,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and preferred_status["telegram"]
                 and self._manual_server != self._active_host
             ):
+                attempted_hosts.add(self._manual_server)
                 await self._switch_to(self._manual_server)
             active_status = status_by_host.get(self._active_host)
             active_ok = bool(active_status and active_status["telegram"])
@@ -1502,6 +1513,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # SOCKS endpoint cannot be restarted. Do not treat that probe as
                 # proof that the configured local tunnel is back in service.
                 failed_active_host = self._active_host
+                attempted_hosts.add(failed_active_host)
                 await self._switch_to(failed_active_host)
                 process_alive = (
                     self._active_process is not None
@@ -1522,11 +1534,12 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         (
                             item["host"]
                             for item in statuses
-                            if item["telegram"] and item["host"] != failed_active_host
+                            if item["telegram"] and item["host"] not in attempted_hosts
                         ),
                         None,
                     )
                     if fallback_host:
+                        attempted_hosts.add(fallback_host)
                         _LOGGER.warning(
                             "Could not restore the persistent tunnel via VPS %s; "
                             "trying healthy fallback VPS %s",
@@ -1558,15 +1571,26 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._primary_healthy_since = None
                 self._consecutive_failures += 1
                 if self._consecutive_failures >= FAILOVER_FAILURES:
-                    candidate = next(
-                        (
-                            item["host"]
-                            for item in statuses
-                            if item["telegram"] and item["host"] != self._active_host
-                        ),
-                        None,
+                    local_port_conflict = bool(
+                        self._last_error_info
+                        and self._last_error_info.get("code") == "socks_port_in_use"
+                    )
+                    candidate = (
+                        None
+                        if local_port_conflict
+                        else next(
+                            (
+                                item["host"]
+                                for item in statuses
+                                if item["telegram"]
+                                and item["host"] != self._active_host
+                                and item["host"] not in attempted_hosts
+                            ),
+                            None,
+                        )
                     )
                     if candidate:
+                        attempted_hosts.add(candidate)
                         await self._switch_to(candidate)
                     elif (
                         self._active_process is not None
