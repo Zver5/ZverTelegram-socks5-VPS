@@ -1007,8 +1007,8 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
         )
         original_ssh_args = coordinator._ssh_args
 
-        def verbose_ssh_args(host: str, bind_host: str, bind_port: int) -> list[str]:
-            args = original_ssh_args(host, bind_host, bind_port)
+        def verbose_ssh_args(host: str, dynamic_forward: str) -> list[str]:
+            args = original_ssh_args(host, dynamic_forward)
             args.insert(1, "-vvv")
             return args
 
