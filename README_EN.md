@@ -4,7 +4,7 @@ A Home Assistant custom integration that manages an SSH SOCKS5 tunnel to Telegra
 
 It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If the active server fails, the integration selects the next available VPS according to the configured priority.
 
-**Version:** 0.4.8 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+**Version:** 0.4.9 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
 
 > This is a separate integration with a new domain. Migration of config entries from the previous domain is not supported.
 
@@ -21,6 +21,14 @@ It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If t
 - Diagnostics for SSH, network, SOCKS5, Telegram API, and TLS.
 - Dedicated `known_hosts`; changed SSH host keys are never accepted automatically.
 - Manages only SSH processes started by this integration.
+
+## Failure recovery
+
+The integration checks more than SSH port reachability: it starts a temporary SSH SOCKS5 tunnel for each VPS and performs an HTTPS/TLS request to `api.telegram.org` through it. For the active VPS, it also verifies that the local TCP LISTEN socket is owned by the integration's SSH process. This detects cases where another application occupies the port or the managed process has lost its listener.
+
+After two consecutive failed checks, the integration selects the first verified backup VPS. If the new tunnel cannot be started, it attempts to restore the previous VPS. After an unexpected Home Assistant shutdown, it validates the saved PID, process start time, and complete SSH command line before terminating a leftover process. It never automatically terminates an unrelated process. If another service owns the configured port, diagnostics report its PID and command; the port must be freed through that service's normal controls.
+
+The local SOCKS5 port remains fixed for clients. The integration deliberately does not choose another port automatically, because clients would continue using the old endpoint. Switching VPS on the same port can cause a brief connection interruption.
 
 ## Requirements
 
