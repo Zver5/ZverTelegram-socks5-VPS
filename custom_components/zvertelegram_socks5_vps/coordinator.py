@@ -762,8 +762,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 f"PID {item['pid']} ({item['command']})" for item in owners
             ) or "owner could not be identified"
             diagnostic = diagnose_ssh_error(
-                f"SSH PID {self._active_process.pid} does not own SOCKS endpoint "
-                f"{self.socks_host}:{self.socks_port}; listener: {owner_text}"
+                f"SOCKS endpoint {self.socks_host}:{self.socks_port} is already in use; "
+                f"active SSH PID {self._active_process.pid} does not own it; listener: {owner_text}"
             )
             result.update(
                 state=diagnostic["code"],
@@ -877,8 +877,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ) or "owner could not be identified"
                 self._set_last_error(
                     diagnose_ssh_error(
-                        f"SSH PID {process.pid} does not own SOCKS endpoint "
-                        f"{self.socks_host}:{self.socks_port}; listener: {owner_text}"
+                        f"SOCKS endpoint {self.socks_host}:{self.socks_port} is already in use; "
+                        f"active SSH PID {process.pid} does not own it; listener: {owner_text}"
                     )
                 )
                 return False
