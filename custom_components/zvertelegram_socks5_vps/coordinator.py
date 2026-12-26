@@ -670,6 +670,36 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 return result
 
+            # A successful TCP connect is not enough: another process could
+            # have won the temporary-port bind race. Only probe Telegram when
+            # this exact SSH child owns the SOCKS listener inode.
+            owns_listener = await self.hass.async_add_executor_job(
+                process_owns_listener,
+                process.pid,
+                "127.0.0.1",
+                probe_port,
+            )
+            if not owns_listener:
+                owners = await self.hass.async_add_executor_job(
+                    find_listener_processes, "127.0.0.1", probe_port
+                )
+                owner_text = ", ".join(
+                    f"PID {item['pid']} ({item['command']})" for item in owners
+                )
+                diagnostic = diagnose_ssh_error(
+                    f"Temporary SOCKS endpoint 127.0.0.1:{probe_port} is already "
+                    f"in use; SSH PID {process.pid} does not own it; "
+                    f"listener: {owner_text or 'owner could not be identified'}"
+                )
+                result.update(
+                    state=diagnostic["code"],
+                    detail=diagnostic["message"],
+                    error_code=diagnostic["code"],
+                    suggestion=diagnostic["suggestion"],
+                    technical_detail=diagnostic["technical_detail"],
+                )
+                return result
+
             result["ssh"] = True
             probe_started = time.perf_counter()
             telegram_ok, detail = await self._telegram_probe(
