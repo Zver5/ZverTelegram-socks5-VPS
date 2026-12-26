@@ -244,6 +244,9 @@ def test_start_active_refuses_known_port_conflict_without_spawning_ssh(
     coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
+    coordinator._start_active = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._start_active, coordinator
+    )
     coordinator._active_process = None
     coordinator._active_host = None
     coordinator.hass = types.SimpleNamespace(
