@@ -837,6 +837,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         process: asyncio.subprocess.Process | None = None
         try:
+            # Also recover a persisted orphan if an earlier attempt lost its handle.
+            if self._active_process is None:
+                await self._recover_stale_active_process()
             await self.hass.async_add_executor_job(
                 _assert_local_port_free, self.socks_host, self.socks_port
             )
