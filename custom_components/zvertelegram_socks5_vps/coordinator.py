@@ -949,12 +949,26 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self._active_process_store.async_remove()
 
     async def _stop_active(self) -> None:
-        """Stop only the SSH process started by this coordinator."""
+        """Stop only our SSH child and retain recovery metadata if it survives."""
         process = self._active_process
         self._active_process = None
         self._active_host = None
-        await self._stop_process(process)
-        await self._active_process_store.async_remove()
+        try:
+            await self._stop_process(process)
+        except asyncio.CancelledError:
+            # Keep the persisted identity: startup can safely recover the process.
+            raise
+        except Exception:
+            _LOGGER.exception(
+                "Could not stop managed SSH tunnel process PID %s",
+                process.pid if process else "unknown",
+            )
+        # Never discard the only recovery record while the child may still run.
+        if process is None or process.returncode is not None:
+            try:
+                await self._active_process_store.async_remove()
+            except Exception:
+                _LOGGER.exception("Could not remove stopped SSH process metadata")
 
     async def _switch_to(self, host: str, reason: str = "automatic") -> bool:
         """Switch the persistent endpoint, restoring the previous VPS on failure."""
