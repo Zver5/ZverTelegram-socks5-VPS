@@ -385,7 +385,8 @@ def diagnose_telegram_error(detail: str | None) -> dict[str, str]:
             raw,
         )
     if (
-        "name or service not known" in text
+        "dns resolution failed" in text
+        or "name or service not known" in text
         or "temporary failure in name resolution" in text
         or "getaddrinfo failed" in text
     ):
