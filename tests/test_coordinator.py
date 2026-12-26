@@ -20,6 +20,7 @@ import subprocess
 import sys
 import time
 import types
+import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -812,7 +813,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
     if sys.platform != "linux" or not Path(sshd).exists() or not shutil.which("sudo"):
         pytest.skip("A privileged local OpenSSH server is required")
 
-    username = getpass.getuser()
+    username = f"zver-ssh-{uuid.uuid4().hex[:8]}"
     client_key = tmp_path / "client_key"
     host_key = tmp_path / "host_key"
     authorized_keys = tmp_path / "authorized_keys"
@@ -873,9 +874,23 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
 
     subprocess.run(["sudo", "-n", "mkdir", "-p", "/run/sshd"], check=True)
     subprocess.run(["sudo", "-n", sshd, "-t", "-f", str(config_file)], check=True)
-    subprocess.run(["sudo", "-n", sshd, "-f", str(config_file)], check=True)
 
     try:
+        subprocess.run(
+            ["sudo", "-n", "useradd", "--create-home", "--shell", "/bin/bash", username],
+            check=True,
+        )
+        password_hash = subprocess.run(
+            ["openssl", "passwd", "-6", uuid.uuid4().hex],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        subprocess.run(
+            ["sudo", "-n", "usermod", "-p", password_hash, username], check=True
+        )
+        subprocess.run(["sudo", "-n", sshd, "-f", str(config_file)], check=True)
+
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             if pid_file.exists():
@@ -1029,5 +1044,10 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                     subprocess.run(
                         ["sudo", "-n", "kill", "-TERM", sshd_pid], check=False
                     )
+                    for _attempt in range(50):
+                        if not Path(f"/proc/{sshd_pid}").exists():
+                            break
+                        time.sleep(0.1)
             except OSError:
                 pass
+        subprocess.run(["sudo", "-n", "userdel", "-r", username], check=False)
