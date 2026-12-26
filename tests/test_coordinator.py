@@ -11,7 +11,6 @@ coordinator methods without requiring a full Home Assistant installation.
 from __future__ import annotations
 
 import asyncio
-import getpass
 import importlib.util
 import shutil
 import socket
