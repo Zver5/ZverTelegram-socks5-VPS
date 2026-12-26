@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import socket
 import ssl
 import struct
@@ -887,15 +888,33 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "A previous managed SSH process could not be stopped safely; "
                     "refusing to start a second tunnel"
                 )
+            # Process ownership and crash recovery depend on /proc. Verify
+            # that it is readable before spawning SSH, so a failed identity
+            # lookup cannot leave an unrecorded child behind.
+            own_identity = await self.hass.async_add_executor_job(
+                read_process_identity, os.getpid()
+            )
+            if own_identity is None:
+                raise RuntimeError(
+                    "Linux /proc process identity is unavailable; refusing to "
+                    "start an SSH tunnel that cannot be safely tracked"
+                )
+
             await self.hass.async_add_executor_job(
                 _assert_local_port_free, self.socks_host, self.socks_port
             )
             process = await self._start_forward(
                 host, self.socks_host, self.socks_port
             )
-            identity = await self.hass.async_add_executor_job(
-                read_process_identity, process.pid
-            )
+            identity = None
+            # Allow a short exec/procfs visibility race after process creation.
+            for _attempt in range(5):
+                identity = await self.hass.async_add_executor_job(
+                    read_process_identity, process.pid
+                )
+                if identity is not None:
+                    break
+                await asyncio.sleep(0.05)
             if identity is None:
                 raise RuntimeError(
                     "Could not verify the identity of the newly started SSH process"
