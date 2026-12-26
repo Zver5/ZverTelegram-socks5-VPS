@@ -1091,7 +1091,28 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._operation_lock:
             if self._shutdown:
                 return []
-            await self._prepare_known_hosts()
+            try:
+                await self._prepare_known_hosts()
+            except Exception as err:  # noqa: BLE001 - report setup failures to the user
+                _LOGGER.exception("Could not prepare known_hosts for on-demand diagnostics")
+                diagnostic = diagnose_internal_error(
+                    "known_hosts", f"{type(err).__name__}: {err}"
+                )
+                return [
+                    {
+                        "host": host,
+                        "label": "Основной" if index == 0 else f"Резервный №{index}",
+                        "priority": index + 1,
+                        "ssh": False,
+                        "telegram": False,
+                        "state": diagnostic["code"],
+                        "detail": diagnostic["message"],
+                        "error_code": diagnostic["code"],
+                        "suggestion": diagnostic["suggestion"],
+                        "technical_detail": diagnostic["technical_detail"],
+                    }
+                    for index, host in enumerate(self.servers)
+                ]
             results: list[dict[str, Any]] = []
             for index, host in enumerate(self.servers):
                 # _probe_server uses a temporary loopback port and always stops only
