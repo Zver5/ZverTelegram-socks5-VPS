@@ -815,7 +815,8 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
     username = f"zver-ssh-{uuid.uuid4().hex[:8]}"
     client_key = tmp_path / "client_key"
     host_key = tmp_path / "host_key"
-    authorized_keys = tmp_path / "authorized_keys"
+    user_home = Path("/home") / username
+    authorized_keys = user_home / ".ssh" / "authorized_keys"
     known_hosts = tmp_path / "known_hosts"
     pid_file = tmp_path / "sshd.pid"
     config_file = tmp_path / "sshd_config"
@@ -828,11 +829,6 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
         ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(host_key)],
         check=True,
     )
-    authorized_keys.write_text(
-        client_key.with_suffix(".pub").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    authorized_keys.chmod(0o600)
     known_hosts.touch(mode=0o600)
     known_hosts.chmod(0o600)
 
@@ -887,6 +883,38 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
         ).stdout.strip()
         subprocess.run(
             ["sudo", "-n", "usermod", "-p", password_hash, username], check=True
+        )
+        subprocess.run(
+            [
+                "sudo",
+                "-n",
+                "install",
+                "-d",
+                "-o",
+                username,
+                "-g",
+                username,
+                "-m",
+                "700",
+                str(authorized_keys.parent),
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "sudo",
+                "-n",
+                "install",
+                "-o",
+                username,
+                "-g",
+                username,
+                "-m",
+                "600",
+                str(client_key.with_suffix(".pub")),
+                str(authorized_keys),
+            ],
+            check=True,
         )
         subprocess.run(["sudo", "-n", sshd, "-f", str(config_file)], check=True)
 
