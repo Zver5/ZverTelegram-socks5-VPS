@@ -93,9 +93,9 @@ def test_listener_lookup_reports_pid_and_command(tmp_path: Path) -> None:
 def test_time_wait_socket_is_not_reported_as_a_listener(tmp_path: Path) -> None:
     (tmp_path / "net").mkdir()
     (tmp_path / "net" / "tcp").write_text(
-        "sl local_address rem_address st tx_queue tr retrnsmt uid timeout inode\\n"
+        "sl local_address rem_address st tx_queue tr retrnsmt uid timeout inode\n"
         "0: 0100007F:0439 00000000:0000 06 00000000:00000000 00:00000000 "
-        "00000000 1000 0 4242\\n",
+        "00000000 1000 0 4242\n",
         encoding="ascii",
     )
 
