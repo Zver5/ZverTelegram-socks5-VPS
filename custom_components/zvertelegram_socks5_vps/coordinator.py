@@ -72,25 +72,17 @@ def _free_local_port() -> int:
 
 
 def _assert_local_port_free(host: str, port: int) -> None:
-    """Verify the configured SOCKS endpoint is free and identify its owner."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        try:
-            sock.bind((host, port))
-        except OSError as err:
-            owners = find_listener_processes(host, port)
-            owner_detail = (
-                "; listener owner(s): "
-                + ", ".join(
-                    f"PID {item['pid']} ({item['command']})" for item in owners
-                )
-                if owners
-                else "; listener process could not be identified"
-            )
-            raise OSError(
-                f"Configured SOCKS endpoint {host}:{port} is already in use"
-                f"{owner_detail}. The integration will not terminate an "
-                "unverified process or change the fixed client endpoint."
-            ) from err
+    """Reject a known listener; let OpenSSH handle the final bind atomically."""
+    owners = find_listener_processes(host, port)
+    if owners:
+        owner_detail = ", ".join(
+            f"PID {item['pid']} ({item['command']})" for item in owners
+        )
+        raise OSError(
+            f"Configured SOCKS endpoint {host}:{port} is already in use; "
+            f"listener owner(s): {owner_detail}. The integration will not "
+            "terminate an unverified process or change the fixed client endpoint."
+        )
 
 
 def _recv_exact(sock: socket.socket, count: int) -> bytes:
