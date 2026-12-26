@@ -762,6 +762,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 result["detail"] = detail
             else:
                 diagnostic = diagnose_telegram_error(detail)
+                ssh_stderr = await self._forward_stderr_text(process)
+                if ssh_stderr:
+                    diagnostic["technical_detail"] = (
+                        f"{diagnostic['technical_detail']}\\nSSH client: {ssh_stderr}"
+                    )
                 result.update(
                     state=diagnostic["code"],
                     detail=diagnostic["message"],
@@ -1017,7 +1022,13 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.socks_host, self.socks_port, process
             )
             if not telegram_ok:
-                self._set_last_error(diagnose_telegram_error(detail))
+                diagnostic = diagnose_telegram_error(detail)
+                ssh_stderr = await self._forward_stderr_text(process)
+                if ssh_stderr:
+                    diagnostic["technical_detail"] = (
+                        f"{diagnostic['technical_detail']}\\nSSH client: {ssh_stderr}"
+                    )
+                self._set_last_error(diagnostic)
                 return False
 
             self._active_process = process
