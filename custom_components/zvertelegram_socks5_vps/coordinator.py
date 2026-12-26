@@ -645,7 +645,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "peer closed",
         )
         last_detail = "SOCKS5 probe did not complete"
-        for attempt in range(3):
+        for attempt in range(5):
             try:
                 succeeded, detail = await self._telegram_probe(
                     proxy_host, proxy_port
