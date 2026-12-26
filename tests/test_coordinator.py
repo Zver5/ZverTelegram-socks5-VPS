@@ -1035,7 +1035,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             target_port = int(echo_server.sockets[0].getsockname()[1])
 
             async def probe_echo(
-                _host: str, proxy_host: str, proxy_port: int
+                proxy_host: str, proxy_port: int
             ) -> tuple[bool, str]:
                 success = await asyncio.to_thread(
                     socks5_echo, proxy_host, proxy_port, target_port
