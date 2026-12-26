@@ -842,6 +842,8 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
 
     ssh_port = free_port()
     socks_port = free_port()
+    while socks_port == ssh_port:
+        socks_port = free_port()
     config_file.write_text(
         "\n".join(
             [
