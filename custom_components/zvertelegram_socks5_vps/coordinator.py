@@ -964,7 +964,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 process.pid if process else "unknown",
             )
         # Never discard the only recovery record while the child may still run.
-        if process is None or process.returncode is not None:
+        if process is not None and process.returncode is not None:
             try:
                 await self._active_process_store.async_remove()
             except Exception:
