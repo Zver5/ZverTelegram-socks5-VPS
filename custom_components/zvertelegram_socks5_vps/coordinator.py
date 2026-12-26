@@ -1802,16 +1802,25 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return data
 
     async def async_shutdown(self) -> None:
-        """Stop refreshes and the managed SSH child process on unload or HA stop."""
-        if self._shutdown:
+        """Stop refreshes and retry managed SSH cleanup on every shutdown call."""
+        if not self._shutdown:
+            self._shutdown = True
+            for host in tuple(self._pending_host_keys):
+                persistent_notification.async_dismiss(
+                    self.hass, f"{DOMAIN}_{self._host_key_notification_id(host)}"
+                )
+            self._pending_host_keys.clear()
+            try:
+                await super().async_shutdown()
+            finally:
+                # Even if coordinator shutdown is interrupted, make a best effort
+                # to stop SSH. A later async_stop call may retry if it survives.
+                async with self._operation_lock:
+                    await self._stop_active()
             return
-        self._shutdown = True
-        for host in tuple(self._pending_host_keys):
-            persistent_notification.async_dismiss(
-                self.hass, f"{DOMAIN}_{self._host_key_notification_id(host)}"
-            )
-        self._pending_host_keys.clear()
-        await super().async_shutdown()
+
+        # Do not repeat the parent shutdown, but retry process cleanup. This matters
+        # when the first stop attempt could not safely terminate the SSH child.
         async with self._operation_lock:
             await self._stop_active()
 
