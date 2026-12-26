@@ -1,0 +1,264 @@
+"""Executable tests for coordinator failover and tunnel startup safety.
+
+Home Assistant is intentionally stubbed here: these tests exercise the real
+coordinator methods without requiring a full Home Assistant installation.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+import types
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+
+ROOT = Path(__file__).parents[1]
+PACKAGE_PATH = ROOT / "custom_components" / "zvertelegram_socks5_vps"
+MODULE_NAME = "custom_components.zvertelegram_socks5_vps.coordinator"
+
+
+def _module(name: str, *, package: bool = False, **attributes: object) -> types.ModuleType:
+    result = types.ModuleType(name)
+    if package:
+        result.__path__ = []  # type: ignore[attr-defined]
+    for key, value in attributes.items():
+        setattr(result, key, value)
+    return result
+
+
+class _StubCoordinator:
+    def __class_getitem__(cls, item: object) -> type[_StubCoordinator]:
+        return cls
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.data = None
+
+    async def async_shutdown(self) -> None:
+        return None
+
+
+class _StubStore:
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        pass
+
+    async def async_load(self) -> None:
+        return None
+
+    async def async_save(self, value: object) -> None:
+        return None
+
+    async def async_remove(self) -> None:
+        return None
+
+
+@pytest.fixture
+def coordinator_module(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """Import the production coordinator against minimal HA API stubs."""
+    persistent_notification = types.SimpleNamespace(
+        async_create=Mock(), async_dismiss=Mock()
+    )
+    modules = {
+        "homeassistant": _module("homeassistant", package=True),
+        "homeassistant.components": _module(
+            "homeassistant.components",
+            package=True,
+            persistent_notification=persistent_notification,
+        ),
+        "homeassistant.config_entries": _module(
+            "homeassistant.config_entries", ConfigEntry=type("ConfigEntry", (), {})
+        ),
+        "homeassistant.core": _module(
+            "homeassistant.core", HomeAssistant=type("HomeAssistant", (), {})
+        ),
+        "homeassistant.helpers": _module("homeassistant.helpers", package=True),
+        "homeassistant.helpers.storage": _module(
+            "homeassistant.helpers.storage", Store=_StubStore
+        ),
+        "homeassistant.helpers.update_coordinator": _module(
+            "homeassistant.helpers.update_coordinator",
+            DataUpdateCoordinator=_StubCoordinator,
+        ),
+        "custom_components": _module(
+            "custom_components", package=True
+        ),
+        "custom_components.zvertelegram_socks5_vps": _module(
+            "custom_components.zvertelegram_socks5_vps",
+            package=True,
+        ),
+    }
+    modules["custom_components"].__path__ = [str(ROOT / "custom_components")]  # type: ignore[attr-defined]
+    modules["custom_components.zvertelegram_socks5_vps"].__path__ = [
+        str(PACKAGE_PATH)
+    ]  # type: ignore[attr-defined]
+    for name, value in modules.items():
+        monkeypatch.setitem(sys.modules, name, value)
+
+    spec = importlib.util.spec_from_file_location(
+        MODULE_NAME, PACKAGE_PATH / "coordinator.py"
+    )
+    assert spec is not None and spec.loader is not None
+    loaded = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, MODULE_NAME, loaded)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def _bare_coordinator(module: types.ModuleType) -> object:
+    coordinator = module.TunnelManagerCoordinator.__new__(
+        module.TunnelManagerCoordinator
+    )
+    coordinator.servers = ["primary.example", "backup.example"]
+    coordinator._active_host = "primary.example"
+    coordinator._active_process = types.SimpleNamespace(returncode=None, pid=123)
+    coordinator._switch_count = 0
+    coordinator._failover_count = 0
+    coordinator._last_switch = None
+    coordinator._consecutive_failures = 3
+    coordinator._primary_healthy_since = 123.0
+    coordinator._shutdown = False
+    coordinator._switch_state = "idle"
+    coordinator._switch_target = None
+    coordinator._switch_detail = None
+    coordinator._set_switch_state = Mock()
+    coordinator._stop_active = AsyncMock()
+    coordinator._start_active = AsyncMock()
+    coordinator._publish_notification = Mock()
+    coordinator.entry = types.SimpleNamespace(entry_id="test-entry")
+    return coordinator
+
+
+@pytest.mark.asyncio
+async def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    calls: list[str] = []
+
+    async def stop_old() -> None:
+        calls.append("stop")
+        coordinator._active_host = None
+        coordinator._active_process = None
+
+    async def start_new(host: str) -> bool:
+        calls.append(f"start:{host}")
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(
+            returncode=None, pid=456
+        )
+        return True
+
+    coordinator._stop_active.side_effect = stop_old
+    coordinator._start_active.side_effect = start_new
+
+    assert await coordinator._switch_to("backup.example") is True
+    assert calls == ["stop", "start:backup.example"]
+    assert coordinator._active_host == "backup.example"
+    assert coordinator._switch_count == 1
+    assert coordinator._failover_count == 1
+    assert coordinator._consecutive_failures == 0
+    coordinator._publish_notification.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_failed_failover_restores_previous_vps(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    attempts: list[str] = []
+
+    async def stop_old() -> None:
+        coordinator._active_host = None
+        coordinator._active_process = None
+
+    async def start(host: str) -> bool:
+        attempts.append(host)
+        if host == "primary.example":
+            coordinator._active_host = host
+            coordinator._active_process = types.SimpleNamespace(
+                returncode=None, pid=789
+            )
+            return True
+        return False
+
+    coordinator._stop_active.side_effect = stop_old
+    coordinator._start_active.side_effect = start
+
+    assert await coordinator._switch_to("backup.example") is False
+    assert attempts == ["backup.example", "primary.example"]
+    assert coordinator._active_host == "primary.example"
+    assert coordinator._active_process is not None
+    assert coordinator._switch_state == "idle"
+    coordinator._set_switch_state.assert_any_call(
+        "restoring",
+        "primary.example",
+        "Не удалось подключиться к backup.example",
+    )
+    coordinator._set_switch_state.assert_any_call(
+        "error",
+        "backup.example",
+        "Не удалось переключиться на backup.example; восстановлен прежний VPS primary.example.",
+    )
+    coordinator._publish_notification.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failed_failover_and_failed_restore_leave_no_false_active_state(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    attempts: list[str] = []
+
+    async def stop_old() -> None:
+        coordinator._active_host = None
+        coordinator._active_process = None
+
+    async def fail_start(host: str) -> bool:
+        attempts.append(host)
+        return False
+
+    coordinator._stop_active.side_effect = stop_old
+    coordinator._start_active.side_effect = fail_start
+
+    assert await coordinator._switch_to("backup.example") is False
+    assert attempts == ["backup.example", "primary.example"]
+    assert coordinator._active_host is None
+    assert coordinator._active_process is None
+    coordinator._set_switch_state.assert_any_call(
+        "error",
+        "backup.example",
+        "Не удалось переключиться на backup.example и восстановить прежний VPS primary.example.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_start_active_refuses_known_port_conflict_without_spawning_ssh(
+    coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._active_process = None
+    coordinator._active_host = None
+    coordinator.hass = types.SimpleNamespace(
+        async_add_executor_job=AsyncMock(
+            side_effect=lambda function, *args: function(*args)
+        )
+    )
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+    coordinator._recover_stale_active_process = AsyncMock(return_value=True)
+    coordinator._handle_host_key_mismatch = AsyncMock()
+    coordinator._set_last_error = Mock()
+    coordinator._start_forward = AsyncMock()
+
+    def port_is_busy(host: str, port: int) -> None:
+        raise OSError(f"{host}:{port} is already occupied by another process")
+
+    monkeypatch.setattr(coordinator_module, "_assert_local_port_free", port_is_busy)
+
+    assert await coordinator._start_active("backup.example") is False
+    coordinator._start_forward.assert_not_awaited()
+    coordinator._set_last_error.assert_called_once()
+    assert coordinator._active_process is None
+    assert coordinator._active_host is None
