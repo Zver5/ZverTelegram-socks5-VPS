@@ -915,6 +915,9 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             coordinator_module.TunnelManagerCoordinator._recover_stale_active_process,
             coordinator,
         )
+        coordinator._start_active = types.MethodType(
+            coordinator_module.TunnelManagerCoordinator._start_active, coordinator
+        )
         coordinator._start_forward = types.MethodType(
             coordinator_module.TunnelManagerCoordinator._start_forward, coordinator
         )
