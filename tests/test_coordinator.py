@@ -942,6 +942,37 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
         else:
             pytest.fail("The temporary OpenSSH server did not start")
 
+        auth_check = subprocess.run(
+            [
+                "ssh",
+                "-i",
+                str(client_key),
+                "-p",
+                str(ssh_port),
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                "-o",
+                f"UserKnownHostsFile={known_hosts}",
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=5",
+                f"{username}@127.0.0.1",
+                "true",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert auth_check.returncode == 0, (
+            f"Local SSH authentication failed: {auth_check.stderr}; "
+            f"sshd log: {sshd_log.read_text(encoding='utf-8') if sshd_log.exists() else 'missing'}"
+        )
+
         coordinator = _bare_coordinator(coordinator_module)
         coordinator.servers = ["127.0.0.1"]
         coordinator._active_host = None
