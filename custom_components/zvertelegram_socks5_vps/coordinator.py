@@ -498,6 +498,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return True, None
             detail = stderr.decode("utf-8", errors="replace").strip()
             return False, detail[-800:] or "SSH authentication failed"
+        except asyncio.CancelledError:
+            # A cancelled config flow/update must not leave an SSH auth probe behind.
+            await self._stop_process(process)
+            raise
         except TimeoutError:
             await self._stop_process(process)
             return False, "SSH authentication timed out"
@@ -778,6 +782,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return True
 
+        except asyncio.CancelledError:
+            # The process is not owned by _active_process until every probe succeeds.
+            # Ensure cancellation during listener/TLS checks cannot orphan this child.
+            await self._stop_process(process)
+            raise
         except (OSError, subprocess.SubprocessError) as err:
             await self._handle_host_key_mismatch(host, f"{type(err).__name__}: {err}")
             diagnostic = diagnose_ssh_error(f"{type(err).__name__}: {err}")
