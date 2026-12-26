@@ -1514,7 +1514,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # This is especially important after a transient local bind or
                 # SSH-forward startup failure: otherwise the coordinator would
                 # keep retrying the same host while an alternative is available.
-                if not process_alive:
+                if not process_alive and not (
+                    self._last_error_info
+                    and self._last_error_info.get("code") == "socks_port_in_use"
+                ):
                     fallback_host = next(
                         (
                             item["host"]
