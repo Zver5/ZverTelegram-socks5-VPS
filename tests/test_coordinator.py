@@ -415,3 +415,65 @@ def test_dead_active_tunnel_uses_healthy_backup_if_same_vps_cannot_restart(
     assert data["active_server"] == "backup.example"
     assert data["tunnel_running"] is True
     coordinator._check_active.assert_awaited_once_with("backup.example", 1)
+
+
+
+def test_local_socks_port_conflict_does_not_trigger_vps_failover(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._active_host = "primary.example"
+    coordinator._active_process = types.SimpleNamespace(returncode=1, pid=123)
+    coordinator._manual_server = None
+    coordinator._server_error_signatures = {}
+    coordinator._pending_host_keys = {}
+    coordinator._last_error = None
+    coordinator._last_error_info = None
+    coordinator._last_error_signature = None
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+    coordinator._prepare_known_hosts = AsyncMock()
+    coordinator._update_outage_notification = AsyncMock()
+    coordinator._clear_last_error = Mock()
+    coordinator._outage_tracker = types.SimpleNamespace(
+        update=Mock(return_value=None)
+    )
+
+    def healthy_status(host: str, index: int) -> dict[str, object]:
+        return {
+            "host": host,
+            "label": "Основной" if index == 0 else "Резервный №1",
+            "priority": index + 1,
+            "ssh": True,
+            "telegram": True,
+            "state": "telegram_available",
+            "detail": "HTTP/1.1 200 OK",
+            "error_code": None,
+            "suggestion": None,
+            "technical_detail": None,
+            "telegram_probe_duration_ms": 10.0,
+            "check_duration_ms": 20.0,
+        }
+
+    coordinator._probe_server = AsyncMock(side_effect=healthy_status)
+    coordinator._check_active = AsyncMock()
+    switch_attempts: list[str] = []
+
+    async def fail_for_port_conflict(host: str) -> bool:
+        switch_attempts.append(host)
+        coordinator._active_host = None
+        coordinator._active_process = None
+        coordinator._last_error = "Локальный SOCKS5-порт уже занят"
+        coordinator._last_error_info = {"code": "socks_port_in_use"}
+        return False
+
+    coordinator._switch_to = AsyncMock(side_effect=fail_for_port_conflict)
+
+    data = asyncio.run(coordinator._async_update_data_locked())
+
+    assert switch_attempts == ["primary.example"]
+    assert coordinator._active_host is None
+    assert data["status"] == "disconnected"
+    assert data["tunnel_running"] is False
+    assert data["last_error_code"] == "socks_port_in_use"
+    coordinator._check_active.assert_not_awaited()
