@@ -1,0 +1,150 @@
+"""Safe identification and cleanup of integration-owned SSH processes."""
+
+from __future__ import annotations
+
+import os
+import signal
+import socket
+import time
+from pathlib import Path
+from typing import Any
+
+
+def read_process_identity(
+    pid: int, proc_root: str | Path = "/proc"
+) -> dict[str, Any] | None:
+    """Read Linux process start time and argv without trusting a PID alone."""
+    process_dir = Path(proc_root) / str(pid)
+    try:
+        stat = (process_dir / "stat").read_text(encoding="utf-8")
+        closing_paren = stat.rfind(")")
+        if closing_paren < 0:
+            return None
+        fields = stat[closing_paren + 2 :].split()
+        if len(fields) <= 19:
+            return None
+        start_time = fields[19]
+        raw_cmdline = (process_dir / "cmdline").read_bytes()
+        argv = [
+            item.decode("utf-8", errors="surrogateescape")
+            for item in raw_cmdline.split(b"\0")
+            if item
+        ]
+        if not argv:
+            return None
+        return {"start_time": start_time, "argv": argv}
+    except (OSError, ValueError):
+        return None
+
+
+def process_matches(
+    pid: int,
+    start_time: str,
+    expected_argv: list[str],
+    proc_root: str | Path = "/proc",
+) -> bool:
+    """Return true only when PID, kernel start time and complete argv match."""
+    identity = read_process_identity(pid, proc_root)
+    return bool(
+        identity
+        and identity["start_time"] == str(start_time)
+        and identity["argv"] == expected_argv
+    )
+
+
+def terminate_managed_process(
+    pid: int,
+    start_time: str,
+    expected_argv: list[str],
+    timeout: float = 4.0,
+    proc_root: str | Path = "/proc",
+) -> bool:
+    """Terminate a process only while its full persisted identity still matches."""
+    if not process_matches(pid, start_time, expected_argv, proc_root):
+        return False
+
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not process_matches(pid, start_time, expected_argv, proc_root):
+            return True
+        time.sleep(0.1)
+
+    # Revalidate immediately before SIGKILL to avoid killing a reused PID.
+    if not process_matches(pid, start_time, expected_argv, proc_root):
+        return True
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        if not process_matches(pid, start_time, expected_argv, proc_root):
+            return True
+        time.sleep(0.05)
+    return not process_matches(pid, start_time, expected_argv, proc_root)
+
+
+def find_listener_processes(
+    host: str, port: int, proc_root: str | Path = "/proc"
+) -> list[dict[str, Any]]:
+    """Find Linux processes owning an IPv4 TCP LISTEN socket for host:port."""
+    try:
+        address = socket.inet_aton(host)[::-1].hex().upper()
+    except OSError:
+        return []
+
+    root = Path(proc_root)
+    inodes: set[str] = set()
+    try:
+        rows = (root / "net" / "tcp").read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        return []
+
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 10 or fields[3] != "0A":
+            continue
+        local_address, local_port = fields[1].split(":")
+        if local_address == address and int(local_port, 16) == port:
+            inodes.add(fields[9])
+    if not inodes:
+        return []
+
+    owners: list[dict[str, Any]] = []
+    try:
+        process_dirs = (
+            item for item in root.iterdir() if item.name.isdigit() and item.is_dir()
+        )
+        for process_dir in process_dirs:
+            try:
+                for fd in (process_dir / "fd").iterdir():
+                    try:
+                        target = os.readlink(fd)
+                    except OSError:
+                        continue
+                    if target.startswith("socket:[") and target[8:-1] in inodes:
+                        pid = int(process_dir.name)
+                        identity = read_process_identity(pid, root)
+                        argv = identity["argv"] if identity else []
+                        owners.append(
+                            {
+                                "pid": pid,
+                                "command": " ".join(argv[:4]) if argv else "unknown",
+                            }
+                        )
+                        break
+            except OSError:
+                continue
+    except OSError:
+        return []
+    return owners
