@@ -97,8 +97,14 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
     return bytes(result)
 
 
-def _probe_telegram_via_socks(proxy_host: str, proxy_port: int) -> tuple[bool, str]:
-    """Check Telegram HTTPS through a SOCKS5 proxy, resolving the host remotely."""
+def _probe_telegram_via_socks(
+    proxy_host: str,
+    proxy_port: int,
+    target_host: str = TELEGRAM_HOST,
+    target_port: int = TELEGRAM_PORT,
+    ssl_context: ssl.SSLContext | None = None,
+) -> tuple[bool, str]:
+    """Check HTTPS through SOCKS5, resolving the target host remotely."""
     try:
         with socket.create_connection(
             (proxy_host, proxy_port), timeout=SOCKS_PROBE_TIMEOUT
@@ -108,12 +114,12 @@ def _probe_telegram_via_socks(proxy_host: str, proxy_port: int) -> tuple[bool, s
             if _recv_exact(raw_sock, 2) != b"\x05\x00":
                 return False, "SOCKS5 authentication negotiation failed"
 
-            host_bytes = TELEGRAM_HOST.encode("idna")
+            host_bytes = target_host.encode("idna")
             request = (
                 b"\x05\x01\x00\x03"
                 + bytes((len(host_bytes),))
                 + host_bytes
-                + struct.pack("!H", TELEGRAM_PORT)
+                + struct.pack("!H", target_port)
             )
             raw_sock.sendall(request)
             response = _recv_exact(raw_sock, 4)
@@ -146,12 +152,12 @@ def _probe_telegram_via_socks(proxy_host: str, proxy_port: int) -> tuple[bool, s
             else:
                 return False, "Invalid SOCKS5 address type"
 
-            context = ssl.create_default_context()
+            context = ssl_context or ssl.create_default_context()
             with context.wrap_socket(
-                raw_sock, server_hostname=TELEGRAM_HOST
+                raw_sock, server_hostname=target_host
             ) as tls_sock:
                 request = (
-                    f"HEAD / HTTP/1.1\r\nHost: {TELEGRAM_HOST}\r\n"
+                    f"HEAD / HTTP/1.1\r\nHost: {target_host}\r\n"
                     "Connection: close\r\n\r\n"
                 ).encode("ascii")
                 tls_sock.sendall(request)
