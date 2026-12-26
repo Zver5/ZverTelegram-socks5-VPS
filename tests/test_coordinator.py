@@ -361,6 +361,7 @@ def test_dead_active_tunnel_uses_healthy_backup_if_same_vps_cannot_restart(
     coordinator = _bare_coordinator(coordinator_module)
     coordinator._active_host = "primary.example"
     coordinator._active_process = types.SimpleNamespace(returncode=1, pid=123)
+    coordinator._primary_healthy_since = None
     coordinator._manual_server = None
     coordinator._server_error_signatures = {}
     coordinator._pending_host_keys = {}
@@ -412,6 +413,7 @@ def test_dead_active_tunnel_uses_healthy_backup_if_same_vps_cannot_restart(
         coordinator._active_process = types.SimpleNamespace(
             returncode=None, pid=456
         )
+        coordinator._primary_healthy_since = None
         return True
 
     coordinator._switch_to = AsyncMock(side_effect=switch)
