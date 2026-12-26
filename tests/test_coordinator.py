@@ -566,3 +566,50 @@ def test_automatic_failover_waits_for_threshold_then_switches_to_backup(
     assert second["active_server"] == "backup.example"
     assert second["status"] == "connected"
     assert second["tunnel_running"] is True
+
+
+
+def test_recovery_keeps_record_when_live_process_identity_is_unverifiable(
+    coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._recover_stale_active_process = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._recover_stale_active_process,
+        coordinator,
+    )
+    coordinator.known_hosts = "/config/zvertelegram_known_hosts"
+    argv = [
+        "ssh",
+        "-N",
+        "-D",
+        "127.0.0.1:1081",
+        "-o",
+        f"UserKnownHostsFile={coordinator.known_hosts}",
+        "root@primary.example",
+    ]
+    record = {
+        "pid": 123,
+        "start_time": "98765",
+        "host": "primary.example",
+        "username": "root",
+        "bind_host": "127.0.0.1",
+        "port": 1081,
+        "argv": argv,
+    }
+    coordinator._active_process_store = types.SimpleNamespace(
+        async_load=AsyncMock(return_value=record),
+        async_remove=AsyncMock(),
+    )
+    coordinator.hass = types.SimpleNamespace(
+        async_add_executor_job=AsyncMock(
+            side_effect=lambda function, *args: function(*args)
+        )
+    )
+    monkeypatch.setattr(
+        coordinator_module,
+        "process_identity_matches",
+        lambda *_args: None,
+    )
+
+    assert asyncio.run(coordinator._recover_stale_active_process()) is False
+    coordinator._active_process_store.async_remove.assert_not_awaited()
