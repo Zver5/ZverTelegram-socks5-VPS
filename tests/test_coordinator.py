@@ -15,8 +15,8 @@ import importlib.util
 import os
 import shutil
 import socket
-import struct
 import subprocess
+import ssl
 import sys
 import time
 import types
@@ -1026,85 +1026,84 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
         coordinator._set_last_error = Mock()
         coordinator._clear_last_error = Mock()
 
-        payload = b"zvertelegram-ssh-socks5-integration"
-
-        def read_exact(
-            connection: socket.socket, size: int, stage: str
-        ) -> bytes:
-            data = bytearray()
-            while len(data) < size:
-                chunk = connection.recv(size - len(data))
-                if not chunk:
-                    raise ConnectionError(
-                        f"SOCKS5 peer closed during {stage}"
-                    )
-                data.extend(chunk)
-            return bytes(data)
-
-        def socks5_echo(proxy_host: str, proxy_port: int, target_port: int) -> bool:
-            with socket.create_connection(
-                (proxy_host, proxy_port), timeout=5
-            ) as connection:
-                connection.settimeout(5)
-                connection.sendall(b"\x05\x01\x00")
-                if read_exact(connection, 2, "method negotiation") != b"\x05\x00":
-                    return False
-                request = (
-                    b"\x05\x01\x00\x01"
-                    + socket.inet_aton("127.0.0.1")
-                    + struct.pack("!H", target_port)
-                )
-                connection.sendall(request)
-                response = read_exact(connection, 4, "CONNECT response")
-                if response[0] != 5 or response[1] != 0:
-                    return False
-                if response[3] == 1:
-                    read_exact(connection, 4, "IPv4 bound address")
-                elif response[3] == 4:
-                    read_exact(connection, 16, "IPv6 bound address")
-                elif response[3] == 3:
-                    read_exact(
-                        connection,
-                        read_exact(connection, 1, "domain length")[0],
-                        "domain bound address",
-                    )
-                else:
-                    return False
-                read_exact(connection, 2, "bound port")
-                connection.sendall(payload)
-                return read_exact(connection, len(payload), "echo payload") == payload
+        tls_key = tmp_path / "tls_key"
+        tls_cert = tmp_path / "tls_cert"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                str(tls_key),
+                "-out",
+                str(tls_cert),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=127.0.0.1",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
         async def exercise_tunnel() -> None:
-            async def echo_handler(
+            server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server_context.load_cert_chain(
+                certfile=str(tls_cert), keyfile=str(tls_key)
+            )
+            client_context = ssl.create_default_context(cafile=str(tls_cert))
+
+            async def tls_handler(
                 reader: asyncio.StreamReader, writer: asyncio.StreamWriter
             ) -> None:
                 try:
-                    incoming = await reader.readexactly(len(payload))
-                    writer.write(incoming)
+                    request = await reader.readuntil(b"\\r\\n\\r\\n")
+                    assert request.startswith(b"HEAD / HTTP/1.1")
+                    writer.write(
+                        b"HTTP/1.1 200 OK\\r\\n"
+                        b"Content-Length: 0\\r\\n"
+                        b"Connection: close\\r\\n\\r\\n"
+                    )
                     await writer.drain()
                 finally:
                     writer.close()
-                    await writer.wait_closed()
+                    try:
+                        await writer.wait_closed()
+                    except (ConnectionError, ssl.SSLError):
+                        pass
 
-            echo_server = await asyncio.start_server(
-                echo_handler, "127.0.0.1", 0
+            tls_server = await asyncio.start_server(
+                tls_handler,
+                "127.0.0.1",
+                0,
+                ssl=server_context,
             )
-            target_port = int(echo_server.sockets[0].getsockname()[1])
+            target_port = int(tls_server.sockets[0].getsockname()[1])
 
-            async def probe_echo(
+            async def probe_tls(
                 proxy_host: str, proxy_port: int
             ) -> tuple[bool, str]:
-                success = await asyncio.to_thread(
-                    socks5_echo, proxy_host, proxy_port, target_port
+                return await asyncio.to_thread(
+                    coordinator_module._probe_telegram_via_socks,
+                    proxy_host,
+                    proxy_port,
+                    "127.0.0.1",
+                    target_port,
+                    client_context,
                 )
-                return success, "SOCKS5 forwarded TCP echo verified"
 
-            coordinator._telegram_probe = probe_echo
+            coordinator._telegram_probe = probe_tls
             try:
                 started = await coordinator._start_active("127.0.0.1")
                 if not started:
                     pytest.fail(
-                        f"Real SSH tunnel startup failed: {coordinator._set_last_error.call_args}; "
+                        f"Real SSH/TLS tunnel startup failed: {coordinator._set_last_error.call_args}; "
                         f"sshd log: {sshd_log.read_text(encoding='utf-8') if sshd_log.exists() else 'missing'}"
                     )
                 process = coordinator._active_process
@@ -1130,8 +1129,8 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                     assert coordinator._active_process is None
                     assert coordinator._active_process_store.async_save.await_count == 1
             finally:
-                echo_server.close()
-                await echo_server.wait_closed()
+                tls_server.close()
+                await tls_server.wait_closed()
 
         asyncio.run(exercise_tunnel())
     finally:
