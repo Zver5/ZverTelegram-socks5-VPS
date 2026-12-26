@@ -243,6 +243,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Build an SSH command using persistent TOFU host-key verification."""
         return [
             "ssh",
+            "-F",
+            "/dev/null",
             "-N",
             "-D",
             dynamic_forward,
