@@ -819,6 +819,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
     authorized_keys = user_home / ".ssh" / "authorized_keys"
     known_hosts = tmp_path / "known_hosts"
     pid_file = tmp_path / "sshd.pid"
+    sshd_log = tmp_path / "sshd.log"
     config_file = tmp_path / "sshd_config"
 
     subprocess.run(
@@ -916,7 +917,10 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             ],
             check=True,
         )
-        subprocess.run(["sudo", "-n", sshd, "-f", str(config_file)], check=True)
+        subprocess.run(
+            ["sudo", "-n", sshd, "-E", str(sshd_log), "-f", str(config_file)],
+            check=True,
+        )
 
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -979,12 +983,16 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
 
         payload = b"zvertelegram-ssh-socks5-integration"
 
-        def read_exact(connection: socket.socket, size: int) -> bytes:
+        def read_exact(
+            connection: socket.socket, size: int, stage: str
+        ) -> bytes:
             data = bytearray()
             while len(data) < size:
                 chunk = connection.recv(size - len(data))
                 if not chunk:
-                    raise ConnectionError("SOCKS5 peer closed the connection")
+                    raise ConnectionError(
+                        f"SOCKS5 peer closed during {stage}"
+                    )
                 data.extend(chunk)
             return bytes(data)
 
@@ -994,7 +1002,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             ) as connection:
                 connection.settimeout(5)
                 connection.sendall(b"\\x05\\x01\\x00")
-                if read_exact(connection, 2) != b"\\x05\\x00":
+                if read_exact(connection, 2, "method negotiation") != b"\\x05\\x00":
                     return False
                 request = (
                     b"\\x05\\x01\\x00\\x01"
@@ -1002,20 +1010,24 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                     + struct.pack("!H", target_port)
                 )
                 connection.sendall(request)
-                response = read_exact(connection, 4)
+                response = read_exact(connection, 4, "CONNECT response")
                 if response[0] != 5 or response[1] != 0:
                     return False
                 if response[3] == 1:
-                    read_exact(connection, 4)
+                    read_exact(connection, 4, "IPv4 bound address")
                 elif response[3] == 4:
-                    read_exact(connection, 16)
+                    read_exact(connection, 16, "IPv6 bound address")
                 elif response[3] == 3:
-                    read_exact(connection, read_exact(connection, 1)[0])
+                    read_exact(
+                        connection,
+                        read_exact(connection, 1, "domain length")[0],
+                        "domain bound address",
+                    )
                 else:
                     return False
-                read_exact(connection, 2)
+                read_exact(connection, 2, "bound port")
                 connection.sendall(payload)
-                return read_exact(connection, len(payload)) == payload
+                return read_exact(connection, len(payload), "echo payload") == payload
 
         async def exercise_tunnel() -> None:
             async def echo_handler(
@@ -1047,7 +1059,8 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 started = await coordinator._start_active("127.0.0.1")
                 if not started:
                     pytest.fail(
-                        f"Real SSH tunnel startup failed: {coordinator._set_last_error.call_args}"
+                        f"Real SSH tunnel startup failed: {coordinator._set_last_error.call_args}; "
+                        f"sshd log: {sshd_log.read_text(encoding='utf-8') if sshd_log.exists() else 'missing'}"
                     )
                 process = coordinator._active_process
                 assert process is not None and process.returncode is None
