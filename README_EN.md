@@ -24,7 +24,7 @@ It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If t
 
 ## Failure recovery
 
-The integration checks more than SSH port reachability: it starts a temporary SSH SOCKS5 tunnel for each VPS and performs an HTTPS/TLS request to `api.telegram.org` through it. Before probing, it verifies that the temporary TCP LISTEN socket belongs to that exact SSH process; the active tunnel receives the same ownership check on every health-check cycle. A foreign listener cannot be mistaken for a healthy proxy.
+The integration checks more than SSH port reachability: it starts a temporary SSH SOCKS5 tunnel for each VPS and performs an HTTPS/TLS request to `api.telegram.org` through it. Before probing, it verifies that the temporary TCP LISTEN socket belongs to that exact SSH process; the active tunnel receives the same ownership check on every health-check cycle. A bounded retry handles transient SOCKS closure while SSH authentication completes; permanent failures and an exited SSH process are not masked. A foreign listener cannot be mistaken for a healthy proxy.
 
 After two consecutive failed checks, the integration selects the first verified backup VPS. If the persistent SSH tunnel has exited but a temporary VPS probe succeeds, it first attempts to restore the previous tunnel and then tries another verified backup if restoration fails. If the old SSH process cannot be stopped safely, switching is aborted: the process remains tracked and its recovery record is preserved. After an unexpected Home Assistant shutdown, the integration validates the saved PID, process start time, and complete SSH command line before terminating a leftover process. If /proc is temporarily inaccessible and process identity cannot be verified, the recovery record is retained and no new tunnel is started. It never automatically terminates an unrelated process. Processes left behind by versions before 0.4.9 also lack a persisted identity record and therefore will not be terminated automatically; the first upgrade may require a one-time manual cleanup. If another service owns the configured port, diagnostics report its PID and command; the port must be freed through that service's normal controls.
 
@@ -55,7 +55,7 @@ No `configuration.yaml` changes are required.
 ## Configuration
 
 - **VPS list:** enter one address per line, in priority order. The first is primary. IPv4, IPv6, and DNS names are supported; do not include a port or username in the address.
-- **SSH:** configure the port separately. Set the private key path inside Home Assistant, for example `/config/ssh/vps_key`. The key must be readable by Home Assistant Core, have file mode `600`, and must not require interactive passphrase entry.
+- **SSH:** configure the port separately. Set the private key path inside Home Assistant, for example `/config/ssh/vps_key`. The key must be readable by Home Assistant Core, have file mode `600`, and must not require interactive passphrase entry. SSH is launched with an isolated configuration; the user's `~/.ssh/config`, including `ProxyJump` and `ProxyCommand`, is not applied.
 - **SOCKS5:** listens on `127.0.0.1` using the selected local port (default `1081`). Configure clients with `socks5h://127.0.0.1:<port>` where supported. The proxy is bound to loopback and is not exposed to the LAN.
 
 If the configured local port is already in use, the integration reports an error instead of silently choosing another port.
