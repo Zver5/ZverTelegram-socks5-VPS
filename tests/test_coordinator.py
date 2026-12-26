@@ -734,3 +734,65 @@ def test_start_active_refuses_to_spawn_ssh_when_procfs_is_unavailable(
     assert asyncio.run(coordinator._start_active("backup.example")) is False
     coordinator._start_forward.assert_not_awaited()
     coordinator._set_last_error.assert_called_once()
+
+
+
+def test_failed_failback_waits_for_a_new_stability_window(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._active_host = "backup.example"
+    coordinator._active_process = types.SimpleNamespace(returncode=None, pid=456)
+    coordinator._primary_healthy_since = (
+        coordinator_module.time.monotonic()
+        - coordinator_module.FAILBACK_STABLE_SECONDS
+        - 1
+    )
+    coordinator._manual_server = None
+    coordinator._server_error_signatures = {}
+    coordinator._pending_host_keys = {}
+    coordinator._last_error = None
+    coordinator._last_error_info = None
+    coordinator._last_error_signature = None
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+    coordinator._prepare_known_hosts = AsyncMock()
+    coordinator._update_outage_notification = AsyncMock()
+    coordinator._clear_last_error = Mock()
+    coordinator._outage_tracker = types.SimpleNamespace(
+        update=Mock(return_value=None)
+    )
+
+    primary_healthy = {
+        "host": "primary.example",
+        "label": "Основной",
+        "priority": 1,
+        "ssh": True,
+        "telegram": True,
+        "state": "telegram_available",
+        "detail": "HTTP/1.1 200 OK",
+        "error_code": None,
+        "suggestion": None,
+        "technical_detail": None,
+        "telegram_probe_duration_ms": 10.0,
+        "check_duration_ms": 20.0,
+    }
+    backup_healthy = {
+        **primary_healthy,
+        "host": "backup.example",
+        "label": "Резервный №1",
+        "priority": 2,
+    }
+    coordinator._probe_server = AsyncMock(return_value=primary_healthy)
+    coordinator._check_active = AsyncMock(return_value=backup_healthy)
+    coordinator._switch_to = AsyncMock(return_value=False)
+
+    asyncio.run(coordinator._async_update_data_locked())
+    first_attempt_time = coordinator._primary_healthy_since
+    asyncio.run(coordinator._async_update_data_locked())
+
+    coordinator._switch_to.assert_awaited_once_with("primary.example")
+    assert first_attempt_time is not None
+    assert coordinator._primary_healthy_since >= first_attempt_time
+    assert coordinator._active_host == "backup.example"
+    assert coordinator._active_process.returncode is None
