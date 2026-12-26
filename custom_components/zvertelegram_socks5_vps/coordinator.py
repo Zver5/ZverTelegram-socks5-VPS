@@ -50,7 +50,6 @@ from .notifications import TunnelOutageTracker
 from .process import (
     find_listener_processes,
     process_identity_matches,
-    process_matches,
     process_owns_listener,
     read_process_identity,
     terminate_managed_process,
