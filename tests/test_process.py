@@ -26,6 +26,7 @@ read_process_identity = MODULE.read_process_identity
 process_matches = MODULE.process_matches
 terminate_managed_process = MODULE.terminate_managed_process
 find_listener_processes = MODULE.find_listener_processes
+process_owns_listener = MODULE.process_owns_listener
 
 
 def _write_process(
@@ -85,6 +86,8 @@ def test_listener_lookup_reports_pid_and_command(tmp_path: Path) -> None:
         {"pid": 321, "command": "ssh -N -D 127.0.0.1:1081"}
     ]
     assert find_listener_processes("127.0.0.1", 1082, tmp_path) == []
+    assert process_owns_listener(321, "127.0.0.1", 1081, tmp_path)
+    assert not process_owns_listener(322, "127.0.0.1", 1081, tmp_path)
 
 
 def test_termination_refuses_pid_reuse_or_command_mismatch(
