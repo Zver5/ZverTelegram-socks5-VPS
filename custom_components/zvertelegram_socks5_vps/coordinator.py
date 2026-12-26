@@ -629,6 +629,51 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _probe_telegram_via_socks, host, port
         )
 
+    async def _probe_telegram_with_retry(
+        self,
+        proxy_host: str,
+        proxy_port: int,
+        process: asyncio.subprocess.Process | None = None,
+    ) -> tuple[bool, str]:
+        """Retry only transient local SOCKS/SSH startup failures."""
+        transient_markers = (
+            "connectionerror",
+            "connection refused",
+            "connection reset",
+            "connection aborted",
+            "broken pipe",
+            "peer closed",
+        )
+        last_detail = "SOCKS5 probe did not complete"
+        for attempt in range(3):
+            try:
+                succeeded, detail = await self._telegram_probe(
+                    proxy_host, proxy_port
+                )
+            except OSError as err:
+                succeeded = False
+                detail = f"{type(err).__name__}: {err}"
+
+            if succeeded:
+                return True, detail
+            last_detail = detail
+
+            if (
+                attempt == 2
+                or (process is not None and process.returncode is not None)
+                or not any(
+                    marker in detail.lower() for marker in transient_markers
+                )
+            ):
+                return False, detail
+
+            # OpenSSH may create its local listener before the authenticated
+            # transport is ready. Retry briefly without looping on permanent
+            # TLS, DNS, or authentication failures.
+            await asyncio.sleep(0.25 * (attempt + 1))
+
+        return False, last_detail
+
     async def _probe_server(self, host: str, index: int) -> dict[str, Any]:
         """Test SSH authentication and Telegram access through a temporary tunnel."""
         started_at = time.perf_counter()
@@ -703,8 +748,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             result["ssh"] = True
             probe_started = time.perf_counter()
-            telegram_ok, detail = await self._telegram_probe(
-                "127.0.0.1", probe_port
+            telegram_ok, detail = await self._probe_telegram_with_retry(
+                "127.0.0.1", probe_port, process
             )
             result["telegram_probe_duration_ms"] = round(
                 (time.perf_counter() - probe_started) * 1000, 1
@@ -833,8 +878,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         probe_started = time.perf_counter()
         try:
-            telegram_ok, detail = await self._telegram_probe(
-                self.socks_host, self.socks_port
+            telegram_ok, detail = await self._probe_telegram_with_retry(
+                self.socks_host, self.socks_port, self._active_process
             )
         except Exception as err:  # noqa: BLE001 - report unexpected probe failures
             _LOGGER.exception("Unexpected error while checking active VPS %s", host)
@@ -968,8 +1013,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._set_last_error(diagnostic)
                 return False
 
-            telegram_ok, detail = await self._telegram_probe(
-                self.socks_host, self.socks_port
+            telegram_ok, detail = await self._probe_telegram_with_retry(
+                self.socks_host, self.socks_port, process
             )
             if not telegram_ok:
                 self._set_last_error(diagnose_telegram_error(detail))
