@@ -77,6 +77,9 @@ def terminate_managed_process(
             return True
         except PermissionError:
             return False
+        except OSError:
+            # Older kernels may expose the Python API without supporting pidfds.
+            pidfd = None
 
     def send_process_signal(sig: int) -> None:
         if pidfd is not None:
