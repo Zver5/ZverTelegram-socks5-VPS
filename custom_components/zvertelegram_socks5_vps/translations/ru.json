@@ -505,6 +505,9 @@
       }
     },
     "button": {
+      "run_diagnostics": {
+        "name": "Проверить все VPS без перезапуска туннеля"
+      },
       "restart_tunnel": {
         "name": "Перезапустить SOCKS5-туннель"
       },
