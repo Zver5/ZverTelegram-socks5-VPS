@@ -24,9 +24,9 @@ It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If t
 
 ## Failure recovery
 
-The integration checks more than SSH port reachability: it starts a temporary SSH SOCKS5 tunnel for each VPS and performs an HTTPS/TLS request to `api.telegram.org` through it. For the active VPS, it also verifies that the local TCP LISTEN socket is owned by the integration's SSH process. This detects cases where another application occupies the port or the managed process has lost its listener.
+The integration checks more than SSH port reachability: it starts a temporary SSH SOCKS5 tunnel for each VPS and performs an HTTPS/TLS request to `api.telegram.org` through it. Before probing, it verifies that the temporary TCP LISTEN socket belongs to that exact SSH process; the active tunnel receives the same ownership check on every health-check cycle. A foreign listener cannot be mistaken for a healthy proxy.
 
-After two consecutive failed checks, the integration selects the first verified backup VPS. If the new tunnel cannot be started, it attempts to restore the previous VPS. After an unexpected Home Assistant shutdown, it validates the saved PID, process start time, and complete SSH command line before terminating a leftover process. It never automatically terminates an unrelated process. Processes left behind by versions before 0.4.9 also lack a persisted identity record and therefore will not be terminated automatically; the first upgrade may require a one-time manual cleanup. If another service owns the configured port, diagnostics report its PID and command; the port must be freed through that service's normal controls.
+After two consecutive failed checks, the integration selects the first verified backup VPS. If the persistent SSH tunnel has exited but a temporary VPS probe succeeds, it first attempts to restore the previous tunnel and then tries another verified backup if restoration fails. If the old SSH process cannot be stopped safely, switching is aborted: the process remains tracked and its recovery record is preserved. After an unexpected Home Assistant shutdown, the integration validates the saved PID, process start time, and complete SSH command line before terminating a leftover process. If /proc is temporarily inaccessible and process identity cannot be verified, the recovery record is retained and no new tunnel is started. It never automatically terminates an unrelated process. Processes left behind by versions before 0.4.9 also lack a persisted identity record and therefore will not be terminated automatically; the first upgrade may require a one-time manual cleanup. If another service owns the configured port, diagnostics report its PID and command; the port must be freed through that service's normal controls.
 
 The local SOCKS5 port remains fixed for clients. The integration deliberately does not choose another port automatically, because clients would continue using the old endpoint. Switching VPS on the same port can cause a brief connection interruption.
 
@@ -66,7 +66,7 @@ Health checks run every 30 seconds by default (the interval is configurable). Af
 
 Use the **VPS selection** entity to choose a server or **Auto**. Manual selection is persisted across Home Assistant restarts. If the selected server is temporarily unavailable, the preference remains in place and the integration retries it when connectivity returns.
 
-When switching, the old SSH tunnel is stopped before the new one binds to the same local port. A brief interruption is therefore possible, but the SOCKS5 endpoint used by clients does not change.
+When switching, the old SSH tunnel must be confirmed stopped before the new one binds to the same local port. If it cannot be stopped safely, switching is cancelled and the previous process remains tracked. A brief interruption is possible, but the SOCKS5 endpoint used by clients does not change.
 
 **Restart the SOCKS5 tunnel** restarts the integration-managed SSH process, not the VPS. The SSH host-key confirmation button appears only when a host-key mismatch has been detected.
 
