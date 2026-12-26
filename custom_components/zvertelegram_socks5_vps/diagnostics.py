@@ -418,6 +418,25 @@ def diagnose_telegram_error(detail: str | None) -> dict[str, str]:
     )
 
 
+def diagnose_internal_error(context: str, detail: str | None = None) -> dict[str, str]:
+    """Provide a safe, actionable diagnosis for an unexpected integration failure."""
+    labels = {
+        "probe": "проверки VPS",
+        "active_probe": "проверки активного туннеля",
+        "known_hosts": "подготовки SSH known_hosts",
+    }
+    operation = labels.get(context, "внутренней операции интеграции")
+    technical = (detail or "No additional exception detail").strip()
+    return _result(
+        "integration_internal_error",
+        f"Произошла непредвиденная ошибка во время {operation}.",
+        "Открой журнал Home Assistant и найди запись ZverTelegram SOCKS5 VPS с тем же временем. "
+        "Проверь системные ресурсы и доступность файлов конфигурации. Если ошибка повторяется, "
+        "сохрани журнал и диагностические данные интеграции для сообщения об ошибке.",
+        technical,
+    )
+
+
 def format_error(info: dict[str, Any]) -> str:
     """Create a concise error summary suitable for a Home Assistant sensor state."""
     return str(info.get("message") or "Неизвестная ошибка")[:240]
