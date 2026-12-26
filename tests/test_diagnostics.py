@@ -23,6 +23,7 @@ sys.modules[_SPEC.name] = _DIAGNOSTICS
 _SPEC.loader.exec_module(_DIAGNOSTICS)
 
 diagnose_ssh_error = _DIAGNOSTICS.diagnose_ssh_error
+diagnose_internal_error = _DIAGNOSTICS.diagnose_internal_error
 diagnose_telegram_error = _DIAGNOSTICS.diagnose_telegram_error
 format_error = _DIAGNOSTICS.format_error
 validate_private_key_file = _DIAGNOSTICS.validate_private_key_file
@@ -234,6 +235,25 @@ def test_key_validation_timeout_is_reported(
         raise_timeout,
     )
     assert validate_private_key_file(str(key)) == "key_validation_timeout"
+
+
+@pytest.mark.parametrize(
+    ("context", "expected_phrase"),
+    [
+        ("probe", "проверки VPS"),
+        ("active_probe", "активного туннеля"),
+        ("known_hosts", "подготовки SSH known_hosts"),
+        ("unknown", "внутренней операции интеграции"),
+    ],
+)
+def test_unexpected_runtime_error_has_actionable_diagnosis(
+    context: str, expected_phrase: str
+) -> None:
+    result = diagnose_internal_error(context, "RuntimeError: simulated failure")
+    assert result["code"] == "integration_internal_error"
+    assert expected_phrase in result["message"]
+    assert "журнал Home Assistant" in result["suggestion"]
+    assert result["technical_detail"] == "RuntimeError: simulated failure"
 
 
 def test_error_summary_is_short_and_does_not_duplicate_suggestion() -> None:
