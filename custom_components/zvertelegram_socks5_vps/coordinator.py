@@ -394,11 +394,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._manual_server = host if host in self.servers else None
         await self._recover_stale_active_process()
 
-    async def _recover_stale_active_process(self) -> None:
-        """Stop only the exact SSH process recorded by this config entry."""
+    async def _recover_stale_active_process(self) -> bool:
+        """Stop only the exact SSH process recorded by this config entry.
+
+        Return False when a verified managed process could not be stopped. In
+        that case callers must not launch another SSH process on the same entry.
+        """
         record = await self._active_process_store.async_load()
         if not isinstance(record, dict):
-            return
+            return True
         try:
             pid = int(record["pid"])
             start_time = str(record["start_time"])
@@ -432,7 +436,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.entry.entry_id,
             )
             await self._active_process_store.async_remove()
-            return
+            return True
 
         matches = await self.hass.async_add_executor_job(
             process_matches, pid, start_time, argv
@@ -440,7 +444,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not matches:
             # The process exited or the PID was reused. Never signal a mismatched PID.
             await self._active_process_store.async_remove()
-            return
+            return True
 
         stopped = await self.hass.async_add_executor_job(
             terminate_managed_process, pid, start_time, argv
@@ -452,12 +456,14 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 pid,
             )
             await self._active_process_store.async_remove()
+            return True
         else:
             _LOGGER.error(
                 "Could not safely stop stale SSH process PID %s; it still owns "
                 "or may conflict with the configured SOCKS endpoint",
                 pid,
             )
+            return False
 
     async def _async_save_preferences(self) -> None:
         """Persist the selector choice independently of transient connection health."""
@@ -837,8 +843,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         process: asyncio.subprocess.Process | None = None
         try:
             # Also recover a persisted orphan if an earlier attempt lost its handle.
-            if self._active_process is None:
-                await self._recover_stale_active_process()
+            if self._active_process is None and not await self._recover_stale_active_process():
+                raise OSError(
+                    "A previous managed SSH process could not be stopped safely; "
+                    "refusing to start a second tunnel"
+                )
             await self.hass.async_add_executor_job(
                 _assert_local_port_free, self.socks_host, self.socks_port
             )
@@ -945,8 +954,24 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         finally:
             if process is not None and process is not self._active_process:
-                await self._stop_process(process)
-                await self._active_process_store.async_remove()
+                try:
+                    await self._stop_process(process)
+                except asyncio.CancelledError:
+                    # Keep persisted identity so the next startup can recover it.
+                    raise
+                except Exception:
+                    _LOGGER.exception(
+                        "Could not clean up uncommitted SSH process PID %s",
+                        process.pid,
+                    )
+                if process.returncode is not None:
+                    try:
+                        await self._active_process_store.async_remove()
+                    except Exception:
+                        _LOGGER.exception(
+                            "Could not remove metadata for stopped SSH process PID %s",
+                            process.pid,
+                        )
 
     async def _stop_active(self) -> None:
         """Stop only our SSH child and retain recovery metadata if it survives."""
