@@ -47,6 +47,12 @@ from .host_keys import (
     scan_host_keys,
 )
 from .notifications import TunnelOutageTracker
+from .process import (
+    find_listener_processes,
+    process_matches,
+    read_process_identity,
+    terminate_managed_process,
+)
 
 _LOGGER = logging.getLogger(__name__)
 TELEGRAM_HOST = "api.telegram.org"
@@ -65,15 +71,24 @@ def _free_local_port() -> int:
 
 
 def _assert_local_port_free(host: str, port: int) -> None:
-    """Verify the configured SOCKS endpoint is free without taking over a listener."""
+    """Verify the configured SOCKS endpoint is free and identify its owner."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         try:
             sock.bind((host, port))
         except OSError as err:
+            owners = find_listener_processes(host, port)
+            owner_detail = (
+                "; listener owner(s): "
+                + ", ".join(
+                    f"PID {item['pid']} ({item['command']})" for item in owners
+                )
+                if owners
+                else "; listener process could not be identified"
+            )
             raise OSError(
-                f"Configured SOCKS endpoint {host}:{port} is already in use. "
-                "The integration will not choose another port because Telegram "
-                "Bot may be configured to use this fixed endpoint."
+                f"Configured SOCKS endpoint {host}:{port} is already in use"
+                f"{owner_detail}. The integration will not terminate an "
+                "unverified process or change the fixed client endpoint."
             ) from err
 
 
@@ -196,6 +211,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._preferences_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_preferences"
+        )
+        self._active_process_store = Store(
+            hass, 1, f"{DOMAIN}_{entry.entry_id}_active_process"
         )
         self._active_process: asyncio.subprocess.Process | None = None
         self._consecutive_failures = 0
@@ -376,11 +394,68 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._manual_server
 
     async def async_load_preferences(self) -> None:
-        """Restore the manual VPS preference before the first health check."""
+        """Restore preferences and clean up a verified SSH process left by a crash."""
         stored = await self._preferences_store.async_load()
         if isinstance(stored, dict):
             host = stored.get("manual_server")
             self._manual_server = host if host in self.servers else None
+        await self._recover_stale_active_process()
+
+    async def _recover_stale_active_process(self) -> None:
+        """Stop only the exact SSH process recorded by this config entry."""
+        record = await self._active_process_store.async_load()
+        if not isinstance(record, dict):
+            return
+        try:
+            pid = int(record["pid"])
+            start_time = str(record["start_time"])
+            host = str(record["host"])
+            argv = record["argv"]
+            if (
+                pid <= 1
+                or not host
+                or not isinstance(argv, list)
+                or not argv
+                or not all(isinstance(item, str) for item in argv)
+                or argv[0] != "ssh"
+                or "-N" not in argv
+                or "-D" not in argv
+                or f"{self.username}@{host}" != argv[-1]
+                or f"UserKnownHostsFile={self.known_hosts}" not in argv
+            ):
+                raise ValueError("Invalid managed SSH process record")
+        except (KeyError, TypeError, ValueError):
+            _LOGGER.warning(
+                "Ignoring invalid stale SSH process record for config entry %s",
+                self.entry.entry_id,
+            )
+            await self._active_process_store.async_remove()
+            return
+
+        matches = await self.hass.async_add_executor_job(
+            process_matches, pid, start_time, argv
+        )
+        if not matches:
+            # The process exited or the PID was reused. Never signal a mismatched PID.
+            await self._active_process_store.async_remove()
+            return
+
+        stopped = await self.hass.async_add_executor_job(
+            terminate_managed_process, pid, start_time, argv
+        )
+        if stopped:
+            _LOGGER.warning(
+                "Removed stale SSH tunnel process PID %s left by an earlier "
+                "Home Assistant run",
+                pid,
+            )
+            await self._active_process_store.async_remove()
+        else:
+            _LOGGER.error(
+                "Could not safely stop stale SSH process PID %s; it still owns "
+                "or may conflict with the configured SOCKS endpoint",
+                pid,
+            )
 
     async def _async_save_preferences(self) -> None:
         """Persist the selector choice independently of transient connection health."""
@@ -466,53 +541,6 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if previous and previous.get("fingerprints") == fingerprints:
             return
         self._publish_host_key_pending(host, fingerprints)
-
-    async def _ssh_auth_probe(self, host: str) -> tuple[bool, str | None]:
-        """Verify key-based SSH authentication with a harmless remote true command."""
-        process: asyncio.subprocess.Process | None = None
-        try:
-            process = await asyncio.create_subprocess_exec(
-                "ssh",
-                "-T",
-                "-i",
-                self.private_key,
-                "-p",
-                str(self.ssh_port),
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "IdentitiesOnly=yes",
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-o",
-                f"UserKnownHostsFile={self.known_hosts}",
-                "-o",
-                "GlobalKnownHostsFile=/dev/null",
-                "-o",
-                f"ConnectTimeout={SSH_CONNECT_TIMEOUT}",
-                f"{self.username}@{host}",
-                "true",
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=SSH_CONNECT_TIMEOUT + 5
-            )
-            if process.returncode == 0:
-                return True, None
-            detail = stderr.decode("utf-8", errors="replace").strip()
-            return False, detail[-800:] or "SSH authentication failed"
-        except asyncio.CancelledError:
-            # A cancelled config flow/update must not leave an SSH auth probe behind.
-            await self._stop_process(process)
-            raise
-        except TimeoutError:
-            await self._stop_process(process)
-            return False, "SSH authentication timed out"
-        except (OSError, subprocess.SubprocessError) as err:
-            await self._stop_process(process)
-            return False, f"{type(err).__name__}: {err}"
 
     async def _wait_for_listener(
         self,
@@ -604,20 +632,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         try:
             probe_port = _free_local_port()
-            ssh_ok, ssh_detail = await self._ssh_auth_probe(host)
-            if not ssh_ok:
-                await self._handle_host_key_mismatch(host, ssh_detail)
-                diagnostic = diagnose_ssh_error(ssh_detail)
-                result.update(
-                    state=diagnostic["code"],
-                    detail=diagnostic["message"],
-                    error_code=diagnostic["code"],
-                    suggestion=diagnostic["suggestion"],
-                    technical_detail=diagnostic["technical_detail"],
-                )
-                return result
-            result["ssh"] = True
-
+            # A successful dynamic-forward startup proves SSH authentication too;
+            # avoid opening a second SSH connection for a separate "true" probe.
             process = await self._start_forward(host, "127.0.0.1", probe_port)
             ready, error = await self._wait_for_listener(
                 process, "127.0.0.1", probe_port
@@ -637,6 +653,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 return result
 
+            result["ssh"] = True
             probe_started = time.perf_counter()
             telegram_ok, detail = await self._telegram_probe(
                 "127.0.0.1", probe_port
@@ -728,6 +745,33 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 (time.perf_counter() - started_at) * 1000, 1
             )
             return result
+
+        # Do not mistake an unrelated listener on the fixed port for our SSH tunnel.
+        owners = await self.hass.async_add_executor_job(
+            find_listener_processes, self.socks_host, self.socks_port
+        )
+        if owners and not any(
+            item["pid"] == self._active_process.pid for item in owners
+        ):
+            owner_text = ", ".join(
+                f"PID {item['pid']} ({item['command']})" for item in owners
+            )
+            diagnostic = diagnose_ssh_error(
+                f"Configured SOCKS endpoint {self.socks_host}:"
+                f"{self.socks_port} is owned by another process: {owner_text}"
+            )
+            result.update(
+                state=diagnostic["code"],
+                detail=diagnostic["message"],
+                error_code=diagnostic["code"],
+                suggestion=diagnostic["suggestion"],
+                technical_detail=diagnostic["technical_detail"],
+            )
+            result["check_duration_ms"] = round(
+                (time.perf_counter() - started_at) * 1000, 1
+            )
+            return result
+
         probe_started = time.perf_counter()
         try:
             telegram_ok, detail = await self._telegram_probe(
@@ -773,7 +817,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return result
 
     async def _start_active(self, host: str) -> bool:
-        """Start and verify the fixed SOCKS endpoint used by clients."""
+        """Start, record and verify the fixed SOCKS endpoint used by clients."""
         if self._shutdown:
             return False
 
@@ -785,6 +829,24 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             process = await self._start_forward(
                 host, self.socks_host, self.socks_port
             )
+            identity = await self.hass.async_add_executor_job(
+                read_process_identity, process.pid
+            )
+            if identity is None:
+                raise RuntimeError(
+                    "Could not verify the identity of the newly started SSH process"
+                )
+            await self._active_process_store.async_save(
+                {
+                    "pid": process.pid,
+                    "start_time": identity["start_time"],
+                    "host": host,
+                    "argv": self._ssh_args(
+                        host, f"{self.socks_host}:{self.socks_port}"
+                    ),
+                }
+            )
+
             ready, error = await self._wait_for_listener(
                 process, self.socks_host, self.socks_port
             )
@@ -793,7 +855,21 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._set_last_error(
                     diagnose_ssh_error(error or "SSH SOCKS forwarding failed")
                 )
-                await self._stop_process(process)
+                return False
+
+            owners = await self.hass.async_add_executor_job(
+                find_listener_processes, self.socks_host, self.socks_port
+            )
+            if owners and not any(item["pid"] == process.pid for item in owners):
+                owner_text = ", ".join(
+                    f"PID {item['pid']} ({item['command']})" for item in owners
+                )
+                self._set_last_error(
+                    diagnose_ssh_error(
+                        f"Configured SOCKS endpoint {self.socks_host}:"
+                        f"{self.socks_port} is owned by another process: {owner_text}"
+                    )
+                )
                 return False
 
             telegram_ok, detail = await self._telegram_probe(
@@ -801,24 +877,22 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if not telegram_ok:
                 self._set_last_error(diagnose_telegram_error(detail))
-                await self._stop_process(process)
                 return False
 
             self._active_process = process
             self._active_host = host
             self._clear_last_error()
             _LOGGER.info(
-                "SSH SOCKS5 tunnel active on %s:%s via VPS %s",
+                "SSH SOCKS5 tunnel active on %s:%s via VPS %s (PID %s)",
                 self.socks_host,
                 self.socks_port,
                 host,
+                process.pid,
             )
             return True
 
         except asyncio.CancelledError:
-            # The process is not owned by _active_process until every probe succeeds.
-            # Ensure cancellation during listener/TLS checks cannot orphan this child.
-            await self._stop_process(process)
+            # The finally block terminates this uncommitted child and clears its record.
             raise
         except (OSError, subprocess.SubprocessError) as err:
             await self._handle_host_key_mismatch(host, f"{type(err).__name__}: {err}")
@@ -832,14 +906,18 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 diagnostic["message"],
                 diagnostic["technical_detail"],
             )
-            await self._stop_process(process)
             return False
         except Exception as err:  # noqa: BLE001 - prevent silent startup probe failures
             _LOGGER.exception("Unexpected error while starting tunnel via VPS %s", host)
-            diagnostic = diagnose_internal_error("active_probe", f"{type(err).__name__}: {err}")
+            diagnostic = diagnose_internal_error(
+                "active_probe", f"{type(err).__name__}: {err}"
+            )
             self._set_last_error(diagnostic)
-            await self._stop_process(process)
             return False
+        finally:
+            if process is not None and process is not self._active_process:
+                await self._stop_process(process)
+                await self._active_process_store.async_remove()
 
     async def _stop_active(self) -> None:
         """Stop only the SSH process started by this coordinator."""
@@ -847,6 +925,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._active_process = None
         self._active_host = None
         await self._stop_process(process)
+        await self._active_process_store.async_remove()
 
     async def _switch_to(self, host: str, reason: str = "automatic") -> bool:
         """Switch the persistent endpoint, restoring the previous VPS on failure."""
