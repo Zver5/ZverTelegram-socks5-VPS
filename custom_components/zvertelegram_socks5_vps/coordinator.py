@@ -834,6 +834,12 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             await self._stop_process(process)
             return False
+        except Exception as err:  # noqa: BLE001 - prevent silent startup probe failures
+            _LOGGER.exception("Unexpected error while starting tunnel via VPS %s", host)
+            diagnostic = diagnose_internal_error("active_probe", f"{type(err).__name__}: {err}")
+            self._set_last_error(diagnostic)
+            await self._stop_process(process)
+            return False
 
     async def _stop_active(self) -> None:
         """Stop only the SSH process started by this coordinator."""
