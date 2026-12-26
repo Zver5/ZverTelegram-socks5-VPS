@@ -937,7 +937,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             process = coordinator._active_process
             assert process is not None and process.returncode is None
             assert coordinator._active_host == "127.0.0.1"
-            assert await coordinator_module.process_owns_listener(
+            assert coordinator_module.process_owns_listener(
                 process.pid, "127.0.0.1", socks_port
             )
             assert await coordinator._stop_active() is True
