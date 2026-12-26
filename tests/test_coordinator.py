@@ -684,3 +684,22 @@ def test_switch_aborts_if_previous_ssh_process_cannot_be_stopped(
     assert coordinator._active_process is not None
     assert coordinator._switch_state == "error"
     coordinator._publish_notification.assert_called_once()
+
+
+
+def test_repeated_shutdown_retries_ssh_cleanup_without_repeating_parent_shutdown(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._pending_host_keys = {}
+    coordinator._operation_lock = asyncio.Lock()
+    coordinator._stop_active = AsyncMock(side_effect=[False, True])
+
+    async def shutdown_twice() -> None:
+        await coordinator.async_shutdown()
+        await coordinator.async_shutdown()
+
+    asyncio.run(shutdown_twice())
+
+    assert coordinator._shutdown is True
+    assert coordinator._stop_active.await_count == 2
