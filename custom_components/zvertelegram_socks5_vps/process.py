@@ -52,6 +52,45 @@ def process_matches(
     )
 
 
+def process_identity_matches(
+    pid: int,
+    start_time: str,
+    expected_argv: list[str],
+    proc_root: str | Path = "/proc",
+) -> bool | None:
+    """Compare process identity, distinguishing absence from unverifiable state.
+
+    False means the PID is definitely absent or belongs to a different process.
+    None means the process exists but its identity cannot currently be verified;
+    callers must fail closed and retain any recovery metadata.
+    """
+    process_dir = Path(proc_root) / str(pid)
+    try:
+        process_dir.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+
+    identity = read_process_identity(pid, proc_root)
+    if identity is None:
+        # The process may have exited between stat() and reading /proc, or /proc
+        # may be temporarily inaccessible. Recheck the directory to distinguish
+        # a confirmed exit from an unverifiable live process.
+        try:
+            process_dir.stat()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return None
+        return None
+
+    return (
+        identity["start_time"] == str(start_time)
+        and identity["argv"] == expected_argv
+    )
+
+
 def terminate_managed_process(
     pid: int,
     start_time: str,
