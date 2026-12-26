@@ -194,6 +194,52 @@ def test_local_socks_listener_refused_is_not_misreported_as_telegram_refused() -
     assert result["code"] == "socks_listener_unavailable"
 
 
+def test_telegram_dns_resolution_failed_is_classified_as_dns() -> None:
+    result = diagnose_telegram_error(
+        "DNS resolution failed: [Errno -3] Temporary failure in name resolution"
+    )
+    assert result["code"] == "telegram_dns_failed"
+    assert "DNS" in result["suggestion"]
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected_code"),
+    [
+        ("ssh: connect to host vps.example port 22: Connection refused", "ssh_connection_refused"),
+        ("ssh: connect to host vps.example port 22: Connection timed out", "ssh_connection_timeout"),
+        ("root@vps.example: Permission denied (publickey).", "ssh_auth_failed"),
+        ("ssh: Could not resolve hostname vps.example: Name or service not known", "ssh_dns_failed"),
+        ("Could not request local forwarding.", "ssh_forward_failed"),
+    ],
+)
+def test_common_ssh_failures_have_specific_guidance(
+    detail: str, expected_code: str
+) -> None:
+    result = diagnose_ssh_error(detail)
+    assert result["code"] == expected_code
+    assert result["message"]
+    assert result["suggestion"]
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected_code"),
+    [
+        ("DNS resolution failed: [Errno -3] Temporary failure", "telegram_dns_failed"),
+        ("Telegram connection timed out", "telegram_timeout"),
+        ("TLS handshake failed: wrong version number", "telegram_tls_handshake_failed"),
+        ("SOCKS5 authentication negotiation failed", "socks_auth_failed"),
+        ("SOCKS5 connect rejected: connection refused (reply code 5)", "telegram_connection_refused"),
+    ],
+)
+def test_common_telegram_failures_have_specific_guidance(
+    detail: str, expected_code: str
+) -> None:
+    result = diagnose_telegram_error(detail)
+    assert result["code"] == expected_code
+    assert result["message"]
+    assert result["suggestion"]
+
+
 def test_telegram_tls_certificate_error_is_specific() -> None:
     result = diagnose_telegram_error(
         "TLS certificate verification failed: certificate verify failed"
