@@ -890,6 +890,23 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             detail = f"Не удалось подключиться к VPS {host}; активный туннель отсутствует."
         self._set_switch_state("error", host, detail)
+        if reason == "manual":
+            error_info = self._last_error_info or {}
+            self._publish_notification(
+                "manual_switch_failed",
+                "Не удалось переключить активный туннель",
+                f"Целевой VPS: `{host}`.\n\n"
+                f"{detail}\n\n"
+                f"Причина: {error_info.get('message', 'Не удалось запустить SOCKS5-туннель.')}\n\n"
+                f"Что проверить: {error_info.get('suggestion', 'Проверь журнал Home Assistant.')}\n\n"
+                f"Техническая причина: `{error_info.get('technical_detail', 'нет данных')}`",
+                f"manual_switch_{self.entry.entry_id}",
+                target_server=host,
+                error_code=error_info.get("code"),
+                suggestion=error_info.get("suggestion"),
+                previous_server=previous_host,
+                previous_server_restored=bool(previous_host and self._active_host == previous_host),
+            )
         return False
 
     def _publish_notification(
