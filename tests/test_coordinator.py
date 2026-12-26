@@ -1116,6 +1116,19 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 assert await coordinator._stop_active() is True
                 assert process.returncode is not None
                 assert coordinator._active_process_store.async_remove.await_count == 1
+
+                # A foreign listener on the fixed endpoint must block restart
+                # without being terminated or overwritten by another SSH child.
+                with socket.socket() as foreign_listener:
+                    foreign_listener.setsockopt(
+                        socket.SOL_SOCKET, socket.SO_REUSEADDR, 1
+                    )
+                    foreign_listener.bind(("127.0.0.1", socks_port))
+                    foreign_listener.listen()
+                    assert await coordinator._start_active("127.0.0.1") is False
+                    assert foreign_listener.fileno() >= 0
+                    assert coordinator._active_process is None
+                    assert coordinator._active_process_store.async_save.await_count == 1
             finally:
                 echo_server.close()
                 await echo_server.wait_closed()
