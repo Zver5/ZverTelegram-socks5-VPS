@@ -50,6 +50,7 @@ from .notifications import TunnelOutageTracker
 from .process import (
     find_listener_processes,
     process_matches,
+    process_owns_listener,
     read_process_identity,
     terminate_managed_process,
 )
@@ -747,18 +748,22 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return result
 
         # Do not mistake an unrelated listener on the fixed port for our SSH tunnel.
-        owners = await self.hass.async_add_executor_job(
-            find_listener_processes, self.socks_host, self.socks_port
+        owns_listener = await self.hass.async_add_executor_job(
+            process_owns_listener,
+            self._active_process.pid,
+            self.socks_host,
+            self.socks_port,
         )
-        if owners and not any(
-            item["pid"] == self._active_process.pid for item in owners
-        ):
+        if not owns_listener:
+            owners = await self.hass.async_add_executor_job(
+                find_listener_processes, self.socks_host, self.socks_port
+            )
             owner_text = ", ".join(
                 f"PID {item['pid']} ({item['command']})" for item in owners
-            )
+            ) or "owner could not be identified"
             diagnostic = diagnose_ssh_error(
-                f"Configured SOCKS endpoint {self.socks_host}:"
-                f"{self.socks_port} is owned by another process: {owner_text}"
+                f"SSH PID {self._active_process.pid} does not own SOCKS endpoint "
+                f"{self.socks_host}:{self.socks_port}; listener: {owner_text}"
             )
             result.update(
                 state=diagnostic["code"],
@@ -857,17 +862,23 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 return False
 
-            owners = await self.hass.async_add_executor_job(
-                find_listener_processes, self.socks_host, self.socks_port
+            owns_listener = await self.hass.async_add_executor_job(
+                process_owns_listener,
+                process.pid,
+                self.socks_host,
+                self.socks_port,
             )
-            if owners and not any(item["pid"] == process.pid for item in owners):
+            if not owns_listener:
+                owners = await self.hass.async_add_executor_job(
+                    find_listener_processes, self.socks_host, self.socks_port
+                )
                 owner_text = ", ".join(
                     f"PID {item['pid']} ({item['command']})" for item in owners
-                )
+                ) or "owner could not be identified"
                 self._set_last_error(
                     diagnose_ssh_error(
-                        f"Configured SOCKS endpoint {self.socks_host}:"
-                        f"{self.socks_port} is owned by another process: {owner_text}"
+                        f"SSH PID {process.pid} does not own SOCKS endpoint "
+                        f"{self.socks_host}:{self.socks_port}; listener: {owner_text}"
                     )
                 )
                 return False
