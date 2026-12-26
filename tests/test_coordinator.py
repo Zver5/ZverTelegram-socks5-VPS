@@ -924,6 +924,9 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             ["sudo", "-n", sshd, "-E", str(sshd_log), "-f", str(config_file)],
             check=True,
         )
+        subprocess.run(
+            ["sudo", "-n", "chmod", "644", str(sshd_log)], check=False
+        )
 
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
