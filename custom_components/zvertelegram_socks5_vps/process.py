@@ -94,6 +94,44 @@ def terminate_managed_process(
     return not process_matches(pid, start_time, expected_argv, proc_root)
 
 
+def process_owns_listener(
+    pid: int, host: str, port: int, proc_root: str | Path = "/proc"
+) -> bool:
+    """Check only the supplied PID for ownership of the configured listener."""
+    try:
+        address = socket.inet_aton(host)[::-1].hex().upper()
+    except OSError:
+        return False
+
+    root = Path(proc_root)
+    inodes: set[str] = set()
+    try:
+        rows = (root / "net" / "tcp").read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        return False
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 10 or fields[3] != "0A":
+            continue
+        local_address, local_port = fields[1].split(":")
+        if local_address == address and int(local_port, 16) == port:
+            inodes.add(fields[9])
+    if not inodes:
+        return False
+
+    try:
+        for fd in (root / str(pid) / "fd").iterdir():
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in inodes:
+                return True
+    except OSError:
+        return False
+    return False
+
+
 def find_listener_processes(
     host: str, port: int, proc_root: str | Path = "/proc"
 ) -> list[dict[str, Any]]:
