@@ -1063,12 +1063,12 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 reader: asyncio.StreamReader, writer: asyncio.StreamWriter
             ) -> None:
                 try:
-                    request = await reader.readuntil(b"\\r\\n\\r\\n")
+                    request = await reader.readuntil(b"\r\n\r\n")
                     assert request.startswith(b"HEAD / HTTP/1.1")
                     writer.write(
-                        b"HTTP/1.1 200 OK\\r\\n"
-                        b"Content-Length: 0\\r\\n"
-                        b"Connection: close\\r\\n\\r\\n"
+                        b"HTTP/1.1 200 OK\r\n"
+                        b"Content-Length: 0\r\n"
+                        b"Connection: close\r\n\r\n"
                     )
                     await writer.drain()
                 finally:
