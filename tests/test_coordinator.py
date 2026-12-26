@@ -1002,7 +1002,11 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
 
             coordinator._telegram_probe = probe_echo
             try:
-                assert await coordinator._start_active("127.0.0.1") is True
+                started = await coordinator._start_active("127.0.0.1")
+                if not started:
+                    pytest.fail(
+                        f"Real SSH tunnel startup failed: {coordinator._set_last_error.call_args}"
+                    )
                 process = coordinator._active_process
                 assert process is not None and process.returncode is None
                 assert coordinator._active_host == "127.0.0.1"
