@@ -441,3 +441,66 @@ def diagnose_internal_error(context: str, detail: str | None = None) -> dict[str
 def format_error(info: dict[str, Any]) -> str:
     """Create a concise error summary suitable for a Home Assistant sensor state."""
     return str(info.get("message") or "Неизвестная ошибка")[:240]
+
+
+
+async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str, Any]:
+    """Return a privacy-conscious support report for Home Assistant diagnostics."""
+    from homeassistant.components.diagnostics import async_redact_data
+
+    from .const import CONF_PRIVATE_KEY, CONF_SERVERS, DOMAIN
+
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    options = {**entry.data, **entry.options}
+    report: dict[str, Any] = {
+        "config": async_redact_data(
+            options, {CONF_PRIVATE_KEY, CONF_SERVERS}
+        ),
+        "runtime": None,
+    }
+    if coordinator is None:
+        return report
+
+    data = coordinator.data or {}
+    server_rows = []
+    for index, item in enumerate(data.get("servers", [])):
+        server_rows.append(
+            {
+                "label": f"VPS {index + 1}",
+                "priority": item.get("priority"),
+                "state": item.get("state"),
+                "ssh": item.get("ssh"),
+                "telegram": item.get("telegram"),
+                "error_code": item.get("error_code"),
+                "message": item.get("detail"),
+                "suggestion": item.get("suggestion"),
+                "telegram_probe_duration_ms": item.get("telegram_probe_duration_ms"),
+                "check_duration_ms": item.get("check_duration_ms"),
+                "host_key_update_pending": item.get("host_key_update_pending"),
+            }
+        )
+
+    active_index = None
+    active_host = getattr(coordinator, "_active_host", None)
+    if active_host in getattr(coordinator, "servers", []):
+        active_index = coordinator.servers.index(active_host) + 1
+
+    report["runtime"] = {
+        "status": data.get("status"),
+        "active_vps": f"VPS {active_index}" if active_index else None,
+        "tunnel_running": data.get("tunnel_running"),
+        "telegram_available": data.get("telegram_available"),
+        "selection_mode": "manual" if data.get("manual_server_preference") else "automatic",
+        "switch_state": data.get("switch_state"),
+        "consecutive_failures": data.get("consecutive_failures"),
+        "failover_count": data.get("failover_count"),
+        "switch_count": data.get("switch_count"),
+        "last_switch": data.get("last_switch"),
+        "last_error": data.get("last_error"),
+        "last_error_code": data.get("last_error_code"),
+        "last_error_suggestion": data.get("last_error_suggestion"),
+        "last_check": data.get("last_check"),
+        "check_duration_ms": data.get("check_duration_ms"),
+        "servers": server_rows,
+    }
+    return report
