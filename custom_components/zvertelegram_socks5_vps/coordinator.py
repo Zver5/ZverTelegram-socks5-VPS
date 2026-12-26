@@ -1012,27 +1012,55 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             process.pid,
                         )
 
-    async def _stop_active(self) -> None:
-        """Stop only our SSH child and retain recovery metadata if it survives."""
+    async def _stop_active(self) -> bool:
+        """Stop our SSH child, retaining live handles and recovery metadata on failure."""
         process = self._active_process
-        self._active_process = None
-        self._active_host = None
+        if process is None:
+            self._active_host = None
+            return True
+
         try:
             await self._stop_process(process)
         except asyncio.CancelledError:
-            # Keep the persisted identity: startup can safely recover the process.
+            # Keep the process handle and persisted identity for safe recovery.
             raise
-        except Exception:
-            _LOGGER.exception(
-                "Could not stop managed SSH tunnel process PID %s",
-                process.pid if process else "unknown",
+        except Exception as err:
+            if process.returncode is None:
+                _LOGGER.exception(
+                    "Could not stop managed SSH tunnel process PID %s",
+                    process.pid,
+                )
+                self._set_last_error(
+                    diagnose_internal_error(
+                        "active_probe",
+                        f"Could not safely stop managed SSH process PID {process.pid}: {err}",
+                    )
+                )
+                # Do not forget a process that may still own the fixed endpoint.
+                return False
+            _LOGGER.warning(
+                "SSH process PID %s exited, but post-exit cleanup reported: %s",
+                process.pid,
+                err,
             )
-        # Never discard the only recovery record while the child may still run.
-        if process is not None and process.returncode is not None:
-            try:
-                await self._active_process_store.async_remove()
-            except Exception:
-                _LOGGER.exception("Could not remove stopped SSH process metadata")
+
+        if process.returncode is None:
+            detail = (
+                f"Managed SSH process PID {process.pid} did not confirm exit; "
+                "its listener may still be active"
+            )
+            _LOGGER.error("%s", detail)
+            self._set_last_error(diagnose_internal_error("active_probe", detail))
+            return False
+
+        self._active_process = None
+        self._active_host = None
+        # The child is confirmed stopped, so its recovery record is no longer needed.
+        try:
+            await self._active_process_store.async_remove()
+        except Exception:
+            _LOGGER.exception("Could not remove stopped SSH process metadata")
+        return True
 
     async def _switch_to(self, host: str, reason: str = "automatic") -> bool:
         """Switch the persistent endpoint, restoring the previous VPS on failure."""
@@ -1044,7 +1072,31 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return True
         self._set_switch_state("connecting", host)
-        await self._stop_active()
+        if not await self._stop_active():
+            detail = (
+                f"Не удалось безопасно остановить прежний SSH-процесс VPS "
+                f"{previous_host or 'неизвестен'}; переключение на {host} отменено. "
+                "Существующий процесс оставлен под контролем интеграции."
+            )
+            self._set_switch_state("error", host, detail)
+            if reason == "manual":
+                error_info = self._last_error_info or {}
+                self._publish_notification(
+                    "manual_switch_failed",
+                    "Не удалось безопасно остановить текущий туннель",
+                    f"{detail}\n\n"
+                    f"Причина: {error_info.get('message', 'Не удалось завершить SSH-процесс.')}\n\n"
+                    f"Техническая причина: {error_info.get('technical_detail', 'нет данных')}",
+                    f"manual_switch_{self.entry.entry_id}",
+                    target_server=host,
+                    previous_server=previous_host,
+                    previous_server_restored=bool(
+                        self._active_host == previous_host
+                        and self._active_process is not None
+                        and self._active_process.returncode is None
+                    ),
+                )
+            return False
         if await self._start_active(host):
             if previous_host is not None and previous_host != host:
                 self._switch_count += 1
@@ -1260,8 +1312,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             fingerprints=fresh_fingerprints,
                         )
                         if self._active_host == host:
-                            await self._stop_active()
-                            recovered = await self._start_active(host)
+                            stopped = await self._stop_active()
+                            recovered = (
+                                await self._start_active(host) if stopped else False
+                            )
                         else:
                             probe = await self._probe_server(
                                 host, self.servers.index(host)
@@ -1422,8 +1476,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._shutdown:
                 return False
             target = self._active_host or (self.servers[0] if self.servers else None)
-            await self._stop_active()
-            restarted = bool(target and await self._start_active(target))
+            stopped = await self._stop_active()
+            restarted = bool(
+                target and stopped and await self._start_active(target)
+            )
         await self.async_request_refresh()
         if restarted:
             self._publish_notification(
