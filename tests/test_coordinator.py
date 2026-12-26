@@ -703,3 +703,32 @@ def test_repeated_shutdown_retries_ssh_cleanup_without_repeating_parent_shutdown
 
     assert coordinator._shutdown is True
     assert coordinator._stop_active.await_count == 2
+
+
+
+def test_start_active_refuses_to_spawn_ssh_when_procfs_is_unavailable(
+    coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._start_active = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._start_active, coordinator
+    )
+    coordinator._active_process = None
+    coordinator._active_host = None
+    coordinator.hass = types.SimpleNamespace(
+        async_add_executor_job=AsyncMock(
+            side_effect=lambda function, *args: function(*args)
+        )
+    )
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+    coordinator._recover_stale_active_process = AsyncMock(return_value=True)
+    coordinator._handle_host_key_mismatch = AsyncMock()
+    coordinator._set_last_error = Mock()
+    coordinator._start_forward = AsyncMock()
+
+    monkeypatch.setattr(coordinator_module, "read_process_identity", lambda *_args: None)
+
+    assert asyncio.run(coordinator._start_active("backup.example")) is False
+    coordinator._start_forward.assert_not_awaited()
+    coordinator._set_last_error.assert_called_once()
