@@ -181,7 +181,6 @@ def replace_host_keys(
     )
     os.close(descriptor)
     temporary_path = Path(temporary_name)
-    old_temporary_path = Path(f"{temporary_name}.old")
     backup_path: Path | None = None
 
     try:
@@ -235,8 +234,7 @@ def replace_host_keys(
     except (OSError, shutil.Error) as err:
         raise HostKeyUpdateError(f"Could not safely update known_hosts: {err}") from err
     finally:
-        for temporary in (temporary_path, old_temporary_path):
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
+        try:
+            temporary_path.unlink(missing_ok=True)
+        except OSError:
+            pass
