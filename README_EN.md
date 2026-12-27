@@ -63,20 +63,23 @@ A client connects to the local SOCKS5 endpoint. The Home Assistant SSH client fo
 ```mermaid
 flowchart TD
     A["Health-check cycle"] --> B["Check VPS servers"]
-    B --> C["Temporary SSH SOCKS5 tunnel"]
-    C --> D["Verify LISTEN socket owner"]
-    D --> E["HTTPS/TLS to Telegram API"]
-    E --> F{"Is the active tunnel healthy?"}
-    F -->|Yes| G["Reset failure counter"]
-    F -->|No · 2 consecutive checks| H["Choose a verified backup"]
-    H --> I["Stop old SSH process"]
-    I --> J{"Confirmed stopped?"}
-    J -->|Yes| K["Start new tunnel"]
-    J -->|No| L["Abort switch<br/>preserve recovery record"]
-    K --> M["Verify new endpoint"]
-    M --> N["Publish state"]
-    G --> N
-    L --> N
+    B --> C{"Is this the active VPS?"}
+    C -->|Yes| D["Persistent SSH SOCKS5 tunnel"]
+    C -->|No| E["Temporary SSH SOCKS5 tunnel"]
+    D --> F["Verify LISTEN socket owner"]
+    E --> F
+    F --> G["HTTPS/TLS to Telegram API"]
+    G --> H{"Is the active tunnel healthy?"}
+    H -->|Yes| I["Reset failure counter"]
+    H -->|No · 2 consecutive checks| J["Choose a verified backup"]
+    J --> K["Stop old SSH process"]
+    K --> L{"Confirmed stopped?"}
+    L -->|Yes| M["Start new tunnel"]
+    L -->|No| N["Abort switch<br/>preserve recovery record"]
+    M --> O["Verify new endpoint"]
+    O --> P["Publish state"]
+    I --> P
+    N --> P
 ```
 
 The active VPS is checked through the persistent SOCKS5 tunnel. Each non-active VPS is checked through a temporary SSH SOCKS5 tunnel; every temporary tunnel is closed after its check and does not modify the endpoint used by applications.
