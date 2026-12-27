@@ -40,10 +40,12 @@ The integration manages an SSH tunnel and checks more than SSH reachability: it 
 - End-to-end SSH → SOCKS5 → TLS/HTTPS → Telegram API checks.
 - Automatic failover after two consecutive failed checks.
 - Primary VPS gets priority again after five minutes of stable availability.
+- Bounded exponential backoff for automatic restarts of a VPS whose persistent tunnel startup keeps failing: from the health-check interval up to five minutes.
 - Manual VPS selection or Auto mode. **The manual preference is persisted across Home Assistant restarts.**
 - Safe management of integration-owned SSH processes and recovery after an unexpected HA shutdown.
 - Verification that the SOCKS5 TCP LISTEN socket belongs to the exact SSH process.
 - Diagnostic sensors, actionable error details, and a separate all-VPS check.
+- Stable per-VPS sensor unique IDs: changing server order does not create replacement entities or discard their history.
 - Dedicated SSH `known_hosts`, explicit confirmation of changed host keys, and a backup before replacement.
 - Notifications for sustained Telegram API outages, recovery, and VPS switches.
 
@@ -155,6 +157,8 @@ No `configuration.yaml` changes are required.
 - In Auto mode, the primary VPS becomes preferred again after five minutes of stable availability.
 - With a manual VPS selected, automatic failback to the primary is disabled until Auto is selected.
 
+If a VPS passes its probe but the persistent tunnel cannot be started, automatic startup attempts for that server enter an exponential cooldown. The initial delay is at least 15 seconds and at least the configured health-check interval, then doubles up to a 300-second maximum. This prevents repeated persistent SSH startup attempts on every refresh. Explicit manual switching bypasses the cooldown. A successful start clears the counter; cooldown state is kept in memory and resets when Home Assistant restarts. A conflict on the shared local SOCKS5 port does not create a per-VPS cooldown, because changing the remote server cannot free the local port.
+
 The local SOCKS5 port remains fixed. Switching VPS may briefly interrupt connections, but the client endpoint does not change.
 
 ## Entities and controls
@@ -169,9 +173,9 @@ All integration entities are grouped under one Home Assistant device.
 | VPS switching | Checking, connecting, restoring, or error |
 | Telegram API tunnel | Result of the Telegram probe through the active tunnel |
 | Connection problem | Latest error, code, and suggested action |
-| One sensor per VPS | SSH, Telegram, priority, state, and diagnostic details |
+| One sensor per VPS | SSH, Telegram, priority, state, failed startup count, and seconds until the next automatic retry |
 
-Additional attributes include consecutive failures and switch counters, last-check time, and probe durations.
+The VPS switching sensor also exposes the last successful switch time, total successful switches, and automatic failover count. Additional attributes include consecutive failures, last-check time, and probe durations. Per-VPS sensor IDs do not depend on list position; legacy entries are migrated to stable IDs when Home Assistant retains the original server name.
 
 **Buttons**
 - **Check all VPS without restarting the tunnel** runs separate temporary probes and leaves the active endpoint untouched.
