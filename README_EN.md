@@ -1,82 +1,195 @@
 # ZverTelegram SOCKS5 VPS
 
-A Home Assistant custom integration that manages an SSH SOCKS5 tunnel to Telegram through a primary VPS and ordered backups.
+[![CI](https://github.com/Zver5/ZverTelegram-socks5-VPS/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/Zver5/ZverTelegram-socks5-VPS/actions/workflows/ci.yaml)
+[![Latest release](https://img.shields.io/github/v/release/Zver5/ZverTelegram-socks5-VPS)](https://github.com/Zver5/ZverTelegram-socks5-VPS/releases)
 
-It checks SSH connectivity and access to `api.telegram.org` through SOCKS5. If the active server fails, the integration selects the next available VPS according to the configured priority.
+**A Home Assistant custom integration for reliable SSH SOCKS5 access to Telegram through a primary VPS and ordered backups.**
 
-**Version:** 0.4.9 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+The integration manages an SSH tunnel and checks more than SSH reachability: it performs an HTTPS/TLS request to `api.telegram.org` through SOCKS5. If the active VPS fails, it selects the next server that passes the complete check.
+
+| Property | Value |
+|---|---|
+| Version | `0.4.9` |
+| Home Assistant domain | `zvertelegram_socks5_vps` |
+| Default local endpoint | `127.0.0.1:1081` |
+| Transport | SSH dynamic forwarding / SOCKS5 / TCP |
+| Documentation | [Changelog](CHANGELOG.md) · [Русская версия](README.md) |
 
 > This is a separate integration with a new domain. Migration of config entries from the previous domain is not supported.
 
+## Contents
+
+- [Features](#features)
+- [Architecture and operation](#architecture-and-operation)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [VPS failover](#vps-failover)
+- [Entities and controls](#entities-and-controls)
+- [SSH security](#ssh-security)
+- [Notifications and automations](#notifications-and-automations)
+- [Troubleshooting](#troubleshooting)
+- [Limitations](#limitations)
+- [Development](#development)
+
 ## Features
 
-- Primary and backup VPS servers with automatic failover.
-- Switches after two consecutive failed checks; prefers the primary again after five minutes of stable Telegram connectivity.
-- Manual VPS selection or automatic priority mode. The manual preference is persisted across Home Assistant restarts.
-- Separate **selected VPS**, **active VPS**, and **switching state** sensors: checking, connecting, restoring, or error.
-- Local SOCKS5 endpoint on `127.0.0.1`; the port is configurable in setup and defaults to `1081`.
-- Sensors for tunnel status, Telegram API, errors, and each VPS. All entities belong to one Home Assistant device.
-- Notification after 10 minutes of continuous Telegram API outage and on recovery.
-- `zvertelegram_socks5_vps_notification` events for automations.
-- Diagnostics for SSH, network, SOCKS5, Telegram API, and TLS.
-- Dedicated `known_hosts`; changed SSH host keys are never accepted automatically.
-- Manages only SSH processes started by this integration.
+- Primary and backup VPS servers in priority order.
+- End-to-end SSH → SOCKS5 → TLS/HTTPS → Telegram API checks.
+- Automatic failover after two consecutive failed checks.
+- Primary VPS gets priority again after five minutes of stable availability.
+- Manual VPS selection or Auto mode. **The manual preference is persisted across Home Assistant restarts.**
+- Safe management of integration-owned SSH processes and recovery after an unexpected HA shutdown.
+- Verification that the SOCKS5 TCP LISTEN socket belongs to the exact SSH process.
+- Diagnostic sensors, actionable error details, and a separate all-VPS check.
+- Dedicated SSH `known_hosts`, explicit confirmation of changed host keys, and a backup before replacement.
+- Notifications for sustained Telegram API outages, recovery, and VPS switches.
 
-## Failure recovery
+## Architecture and operation
 
-The integration checks more than SSH port reachability: it starts a temporary SSH SOCKS5 tunnel for each VPS and performs an HTTPS/TLS request to `api.telegram.org` through it. Before probing, it verifies that the temporary TCP LISTEN socket belongs to that exact SSH process; the active tunnel receives the same ownership check on every health-check cycle. A bounded retry handles transient SOCKS closure while SSH authentication completes; permanent failures and an exited SSH process are not masked. A foreign listener cannot be mistaken for a healthy proxy.
+### User traffic
 
-After two consecutive failed checks, the integration selects the first verified backup VPS. If the persistent SSH tunnel has exited but a temporary VPS probe succeeds, it first attempts to restore the previous tunnel and then tries another verified backup if restoration fails. If the old SSH process cannot be stopped safely, switching is aborted: the process remains tracked and its recovery record is preserved. After an unexpected Home Assistant shutdown, the integration validates the saved PID, process start time, and complete SSH command line before terminating a leftover process. If /proc is temporarily inaccessible and process identity cannot be verified, the recovery record is retained and no new tunnel is started. It never automatically terminates an unrelated process. Processes left behind by versions before 0.4.9 also lack a persisted identity record and therefore will not be terminated automatically; the first upgrade may require a one-time manual cleanup. If another service owns the configured port, diagnostics report its PID and command; the port must be freed through that service's normal controls.
+```mermaid
+flowchart LR
+    A["Client on HA host"] -->|"SOCKS5 TCP · 127.0.0.1:1081"| B["SSH -D · Home Assistant"]
+    B -->|"Encrypted SSH connection"| C["Active VPS"]
+    C -->|"TCP :443"| D["api.telegram.org"]
+```
 
-The local SOCKS5 port remains fixed for clients. The integration deliberately does not choose another port automatically, because clients would continue using the old endpoint. Switching VPS on the same port can cause a brief connection interruption.
+A client connects to the local SOCKS5 endpoint. The Home Assistant SSH client forwards the connection to the active VPS, and the VPS opens the TCP connection to Telegram API. Use `socks5h://` where supported to resolve the destination hostname remotely.
+
+### Health checks and failover
+
+```mermaid
+flowchart TD
+    A["Health-check cycle"] --> B["Check VPS servers"]
+    B --> C["Temporary SSH SOCKS5 tunnel"]
+    C --> D["Verify LISTEN socket owner"]
+    D --> E["HTTPS/TLS to Telegram API"]
+    E --> F{"Is the active tunnel healthy?"}
+    F -->|Yes| G["Reset failure counter"]
+    F -->|No · 2 consecutive checks| H["Choose a verified backup"]
+    H --> I["Stop old SSH process"]
+    I --> J{"Confirmed stopped?"}
+    J -->|Yes| K["Start new tunnel"]
+    J -->|No| L["Abort switch<br/>preserve recovery record"]
+    K --> M["Verify new endpoint"]
+    M --> N["Publish state"]
+    G --> N
+    L --> N
+```
+
+Each temporary probe tunnel is closed after its check. It does not replace or modify the persistent endpoint used by applications.
 
 ## Requirements
 
 - Home Assistant with custom integration support.
-- OpenSSH client (`ssh`) available in the Home Assistant Core environment.
+- A Linux environment with accessible `/proc`, used to verify process identity and TCP socket ownership.
+- OpenSSH client `ssh` available in the Home Assistant Core environment.
 - One or more VPS servers with SSH access.
 - A private SSH key readable by Home Assistant Core.
-- Outbound connectivity to the VPS and VPS access to `api.telegram.org:443`.
+- Outbound connectivity from HA to the VPS SSH port and connectivity from the VPS to `api.telegram.org:443`.
+- `ssh-keyscan` and `ssh-keygen` are also required for changed-host-key confirmation.
 
-No Telegram Bot Token is required. The integration checks the API with an HTTPS request through SOCKS5.
+No Telegram Bot Token is required. The integration checks the API with a regular HTTPS request.
 
 ## Installation
 
-**Manual**
+### HACS
+
+1. Open HACS → **Integrations**.
+2. Add `https://github.com/Zver5/ZverTelegram-socks5-VPS` as a custom repository in the **Integration** category.
+3. Find **ZverTelegram SOCKS5 VPS**, install it, and restart Home Assistant.
+
+### Manual
+
 1. Copy `custom_components/zvertelegram_socks5_vps` into `/config/custom_components/`.
 2. Restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration**.
 4. Find **ZverTelegram SOCKS5 VPS** and complete the form.
 
-**HACS:** add this repository URL as a custom repository in the Integration category, install it, and restart Home Assistant.
-
 No `configuration.yaml` changes are required.
 
 ## Configuration
 
-- **VPS list:** enter one address per line, in priority order. The first is primary. IPv4, IPv6, and DNS names are supported; do not include a port or username in the address.
-- **SSH:** configure the port separately. Set the private key path inside Home Assistant, for example `/config/ssh/vps_key`. The key must be readable by Home Assistant Core, have file mode `600`, and must not require interactive passphrase entry. SSH is launched with an isolated configuration; the user's `~/.ssh/config`, including `ProxyJump` and `ProxyCommand`, is not applied.
-- **SOCKS5:** listens on `127.0.0.1` using the selected local port (default `1081`). Configure clients with `socks5h://127.0.0.1:<port>` where supported. The proxy is bound to loopback and is not exposed to the LAN.
+| Field | What to enter | Example / default |
+|---|---|---|
+| VPS list | One address per line, in priority order | `203.0.113.10` |
+| SSH username | SSH account name | `root` |
+| Private key | Key path inside HA | `/config/ssh/vps_key` |
+| SOCKS5 bind host | Loopback only | `127.0.0.1` |
+| SOCKS5 port | Local client port | `1081` |
+| SSH port | VPS SSH port | `22` |
+| Check interval | Interval in seconds | `30` (range 15–300) |
 
-If the configured local port is already in use, the integration reports an error instead of silently choosing another port.
+**VPS list**
+- The first address is the primary server; following entries are backups.
+- IPv4, IPv6, and DNS names are supported.
+- SSH port and username are configured separately.
+- IPv6 may be entered as `2001:db8::10` or `[2001:db8::10]`.
 
-## Failover and controls
+**SSH key**
+- Use a path readable by Home Assistant Core.
+- Recommended key file permissions: `600`.
+- Interactive passphrase entry is not supported.
+- SSH starts with `-F /dev/null`; the user's `~/.ssh/config`, including `ProxyJump` and `ProxyCommand`, is ignored.
 
-Health checks run every 30 seconds by default (the interval is configurable). After two consecutive failures, the integration searches the priority list for a VPS with working Telegram access. The primary server becomes preferred again after five minutes of stable connectivity.
+**SOCKS5**
+- The endpoint binds only to `127.0.0.1` and is not exposed to the LAN.
+- Example client address: `socks5h://127.0.0.1:1081`.
+- If the port is occupied, the integration reports an error instead of choosing another port automatically.
 
-Use the **VPS selection** entity to choose a server or **Auto**. Manual selection is persisted across Home Assistant restarts. If the selected server is temporarily unavailable, the preference remains in place and the integration retries it when connectivity returns.
+## VPS failover
 
-When switching, the old SSH tunnel must be confirmed stopped before the new one binds to the same local port. If it cannot be stopped safely, switching is cancelled and the previous process remains tracked. A brief interruption is possible, but the SOCKS5 endpoint used by clients does not change.
+- Health checks run every 30 seconds by default; the interval is configurable.
+- Each server is checked through a temporary SSH SOCKS5 tunnel and an HTTPS/TLS request to Telegram API.
+- After two consecutive failures of the active tunnel, the first VPS to pass the full check is selected.
+- The previous SSH process must be confirmed stopped before a new process can bind the same port.
+- If the old process cannot be stopped safely, switching is aborted and its recovery record is preserved.
+- If the new VPS cannot be started, the integration attempts to restore the previous VPS.
+- In Auto mode, the primary VPS becomes preferred again after five minutes of stable availability.
+- With a manual VPS selected, automatic failback to the primary is disabled until Auto is selected.
 
-**Restart the SOCKS5 tunnel** restarts the integration-managed SSH process, not the VPS. The SSH host-key confirmation button appears only when a host-key mismatch has been detected.
+The local SOCKS5 port remains fixed. Switching VPS may briefly interrupt connections, but the client endpoint does not change.
 
-## Sensors and SSH security
+## Entities and controls
 
-The main sensors show tunnel status, active VPS, selected VPS, VPS switching, the Telegram API tunnel, and connection problems. Each VPS also has a diagnostic sensor; all entities are grouped under one integration device. Additional attributes provide the target server, switch details, check durations, and diagnostic information.
+All integration entities are grouped under one Home Assistant device.
 
-On first connection, an unknown host key is stored in a dedicated file (`accept-new`, TOFU). Any later mismatch blocks the connection. The integration displays SHA256 fingerprints for candidate keys but does not install them automatically.
+| Entity | Purpose |
+|---|---|
+| Tunnel status | Overall state: connected, degraded, or disconnected |
+| Active VPS | Server carrying the persistent tunnel |
+| Selected VPS | Manual preference or automatic mode |
+| VPS switching | Checking, connecting, restoring, or error |
+| Telegram API tunnel | Result of the Telegram probe through the active tunnel |
+| Connection problem | Latest error, code, and suggested action |
+| One sensor per VPS | SSH, Telegram, priority, state, and diagnostic details |
 
-Before confirming a key, compare its fingerprint through an independent channel, such as the provider web console or the VPS local console. On the VPS, inspect fingerprints with:
+Additional attributes include consecutive failures and switch counters, last-check time, and probe durations.
+
+**Buttons**
+- **Check all VPS without restarting the tunnel** runs separate temporary probes and leaves the active endpoint untouched.
+- **Restart the SOCKS5 tunnel** restarts only the integration-managed SSH process. If there is no active process, it uses the saved manual preference, or the primary VPS if no manual preference exists.
+- **Confirm verified SSH host key** appears only after a host-key mismatch and requires an independent fingerprint check first.
+
+**VPS selection**
+- **Auto** enables automatic selection and restores primary-server priority.
+- **VPS address** saves a manual preference. If that server is temporarily unavailable, the preference is retained and retried after connectivity returns.
+
+## SSH security
+
+### Host-key verification
+
+On first connection, an unknown key is stored in a dedicated file, `/config/zvertelegram_socks5_vps_known_hosts`, using `accept-new` (TOFU). If a previously saved key changes, the connection is blocked; the new key is never accepted automatically.
+
+Before confirming a changed key:
+1. Open the Home Assistant notification containing its SHA256 fingerprint.
+2. Obtain the VPS fingerprint through an independent channel, such as the provider web console.
+3. Compare every displayed key type.
+4. Press the confirmation button only if all fingerprints match.
+
+On the VPS, inspect fingerprints with:
 
 ```bash
 for f in /etc/ssh/ssh_host_*_key.pub; do
@@ -84,24 +197,85 @@ for f in /etc/ssh/ssh_host_*_key.pub; do
 done
 ```
 
-After confirmation, the integration scans the keys again, backs up its own `/config/zvertelegram_socks5_vps_known_hosts` file, and updates only the selected VPS entry. The SSH add-on's `/data/.ssh/known_hosts` is never modified.
+Before replacement, the integration scans the keys again and verifies that the fingerprints have not changed. Only its own `known_hosts` file is updated; the SSH add-on's `/data/.ssh/known_hosts` is not touched. If the original file exists, a backup is created before replacement.
+
+### Process management
+
+- The integration persists the PID, process start time, and full command line of its own SSH process.
+- Process identity is rechecked before termination; pidfd is used when supported by the kernel.
+- During crash recovery, an unknown or unverified process is never terminated.
+- A foreign process occupying the SOCKS5 port is never killed automatically.
+- If a saved process cannot be verified through `/proc`, the integration fails closed: it retains the recovery record and refuses to start a second tunnel.
+
+**Upgrading from versions before 0.4.9:** leftover processes may not have a persisted identity record. They are not terminated automatically; a one-time manual cleanup of an old process or occupied port may be required after the first upgrade.
 
 ## Notifications and automations
 
-A persistent notification is created after 10 minutes of continuous Telegram API outage through the tunnel. It is dismissed and a recovery notification is sent when connectivity returns. Backup VPS failures do not trigger an outage alert while the active tunnel remains healthy.
+A persistent notification is created after 10 minutes of continuous Telegram API outage. When connectivity returns, the outage notification is dismissed and a recovery event is sent. An unavailable backup VPS does not trigger an outage alert while the active tunnel is healthy.
 
-The `zvertelegram_socks5_vps_notification` event contains:
-- `type`: `outage`, `recovered`, or `vps_switched`;
-- `message`, `active_server`, `previous_server`, and `entry_id`.
+The integration fires the event `zvertelegram_socks5_vps_notification`.
+
+Main fields:
+- `type` — event type;
+- `title`, `message` — title and message;
+- `entry_id` — integration config-entry ID;
+- `active_server` — active VPS, when selected;
+- additional fields depend on the event, such as target/previous VPS, error code, fingerprints, or operation result.
+
+Event types include `outage`, `recovered`, `vps_switched`, `manual_switch_failed`, `primary_vps_unavailable`, `tunnel_restarted`, `tunnel_restart_failed`, `host_key_verification_required`, `host_key_scan_failed`, `host_key_update_failed`, and `host_key_updated`.
+
+Example automation:
+
+```yaml
+automation:
+  - alias: "Notify when Telegram VPS switches"
+    triggers:
+      - trigger: event
+        event_type: zvertelegram_socks5_vps_notification
+        event_data:
+          type: vps_switched
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "Telegram VPS"
+          message: "{{ trigger.event.data.message }}"
+```
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| SSH client not found | Is `ssh` available in the Home Assistant Core environment? |
+| Private key missing or unreadable | Check the path, owner, and file permissions; mode `600` is recommended |
+| SSH authentication failed | Check the username, matching private key, and VPS login policy |
+| Host key changed | Do not confirm until the SHA256 fingerprint has been checked independently |
+| Local SOCKS5 port is occupied | Identify the listener owner and stop the conflicting service through its normal controls |
+| SSH works but Telegram is unavailable | Check outbound TCP/443 from the VPS, VPS DNS, network restrictions, and TLS |
+| VPS switch was aborted | Check whether the previous managed SSH process exited |
+| Tunnel does not recover after an HA crash | Check Linux `/proc`, the recovery record, and the local port owner |
+
+For support, use **Settings → Devices & services → ZverTelegram SOCKS5 VPS → Download diagnostics**. The diagnostics report redacts VPS addresses and the private-key path from the configuration section.
+
+## Limitations
+
+- The SOCKS5 endpoint is bound to loopback `127.0.0.1`; the integration does not expose a proxy to other LAN devices.
+- SSH dynamic forwarding carries TCP connections. UDP traffic is not forwarded through this tunnel.
+- The local port is fixed and is not changed automatically.
+- Switching VPS may briefly interrupt existing connections.
+- Automatically terminating unrelated processes is intentionally unsupported.
+- The integration checks Telegram API reachability; it does not validate the authorization of a particular Telegram client or bot.
 
 ## Development
 
-Python 3.14.2 or newer is required:
+Python 3.14.2 or newer is used for development:
 
 ```bash
+python -m pip install --upgrade pytest ruff
 python -m pytest -q
 ruff check .
 python -m compileall -q custom_components
 ```
 
-GitHub Actions also runs Hassfest.
+GitHub Actions additionally runs Python tests, Ruff, integration compilation, a real OpenSSH integration test (key authentication, dynamic forwarding, SOCKS5 CONNECT, certificate-verified TLS, and an HTTP response), and Home Assistant validation through Hassfest.
+
+See [CHANGELOG.md](CHANGELOG.md) for release history. Report bugs and request improvements through [GitHub Issues](https://github.com/Zver5/ZverTelegram-socks5-VPS/issues).
