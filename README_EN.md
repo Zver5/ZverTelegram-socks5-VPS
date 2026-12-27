@@ -5,6 +5,8 @@
 
 **A Home Assistant custom integration for reliable SSH SOCKS5 access to Telegram through a primary VPS and ordered backups.**
 
+**Version:** 0.4.9 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+
 The integration manages an SSH tunnel and checks more than SSH reachability: it performs an HTTPS/TLS request to `api.telegram.org` through SOCKS5. If the active VPS fails, it selects the next server that passes the complete check.
 
 | Property | Value |
