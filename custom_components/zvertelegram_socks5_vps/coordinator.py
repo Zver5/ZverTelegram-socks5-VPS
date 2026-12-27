@@ -1265,8 +1265,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     previous_server=previous_host,
                 )
             return True
-        if reason != "manual":
-            self._record_start_failure(host)
+        self._record_start_failure(host)
         local_port_conflict = bool(
             self._last_error_info
             and self._last_error_info.get("code") == "socks_port_in_use"
@@ -1765,6 +1764,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and preferred_status
                 and preferred_status["telegram"]
                 and self._manual_server != self._active_host
+                and self._start_retry_remaining(self._manual_server, now) == 0
             ):
                 attempted_hosts.add(self._manual_server)
                 await self._switch_to(self._manual_server)
@@ -1800,7 +1800,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         (
                             item["host"]
                             for item in statuses
-                            if item["telegram"] and item["host"] not in attempted_hosts
+                            if item["telegram"]
+                            and item["host"] not in attempted_hosts
+                            and self._start_retry_remaining(item["host"], now) == 0
                         ),
                         None,
                     )
