@@ -79,7 +79,7 @@ flowchart TD
     L --> N
 ```
 
-Each temporary probe tunnel is closed after its check. It does not replace or modify the persistent endpoint used by applications.
+The active VPS is checked through the persistent SOCKS5 tunnel. Each non-active VPS is checked through a temporary SSH SOCKS5 tunnel; every temporary tunnel is closed after its check and does not modify the endpoint used by applications.
 
 ## Requirements
 
@@ -142,7 +142,7 @@ No `configuration.yaml` changes are required.
 ## VPS failover
 
 - Health checks run every 30 seconds by default; the interval is configurable.
-- Each server is checked through a temporary SSH SOCKS5 tunnel and an HTTPS/TLS request to Telegram API.
+- The active server is checked through the persistent SSH SOCKS5 tunnel. Each non-active VPS is checked through a temporary SSH SOCKS5 tunnel and an HTTPS/TLS request to Telegram API.
 - After two consecutive failures of the active tunnel, the first VPS to pass the full check is selected.
 - The previous SSH process must be confirmed stopped before a new process can bind the same port.
 - If the old process cannot be stopped safely, switching is aborted and its recovery record is preserved.
