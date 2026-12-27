@@ -583,6 +583,54 @@ def test_automatic_failover_waits_for_threshold_then_switches_to_backup(
 
 
 
+def test_stop_process_finishes_cleanup_before_propagating_cancellation(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._forward_stderr_tasks = {}
+    coordinator._forward_stderr_buffers = {}
+    coordinator._stop_process = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._stop_process, coordinator
+    )
+    coordinator._stop_process_impl = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._stop_process_impl, coordinator
+    )
+    wait_started = asyncio.Event()
+    allow_exit = asyncio.Event()
+
+    class BlockingProcess:
+        pid = 321
+        returncode: int | None = None
+        stderr = None
+
+        def terminate(self) -> None:
+            return None
+
+        async def wait(self) -> int:
+            wait_started.set()
+            await allow_exit.wait()
+            self.returncode = 0
+            return 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", b""
+
+    process = BlockingProcess()
+
+    async def cancel_during_cleanup() -> None:
+        task = asyncio.create_task(coordinator._stop_process(process))
+        await wait_started.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        # The shielded cleanup task must remain alive after its caller is cancelled.
+        allow_exit.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_during_cleanup())
+    assert process.returncode == 0
+
+
 def test_recovery_keeps_record_when_live_process_identity_is_unverifiable(
     coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -599,9 +599,32 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _stop_process(
         self, process: asyncio.subprocess.Process | None
     ) -> None:
-        """Stop a managed SSH process without touching unrelated processes."""
+        """Stop a managed SSH child and finish cleanup before propagating cancellation."""
         if process is None:
             return
+
+        # Shield the whole cleanup operation, not just Process.wait(). If the
+        # caller (for example a coordinator refresh during HA shutdown) is
+        # cancelled, the SSH child must still be reaped and its stderr task
+        # collected before cancellation escapes this method.
+        cleanup_task = asyncio.create_task(self._stop_process_impl(process))
+        try:
+            await asyncio.shield(cleanup_task)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(cleanup_task)
+            except Exception:
+                _LOGGER.exception(
+                    "SSH process cleanup failed while propagating cancellation "
+                    "for PID %s",
+                    process.pid,
+                )
+            raise
+
+    async def _stop_process_impl(
+        self, process: asyncio.subprocess.Process
+    ) -> None:
+        """Perform the actual termination and stream cleanup for one SSH child."""
         key = id(process)
         has_stderr_reader = key in self._forward_stderr_tasks
         if process.returncode is None:
