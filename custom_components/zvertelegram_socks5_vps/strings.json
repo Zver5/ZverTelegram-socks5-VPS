@@ -216,6 +216,12 @@
           },
           "host_key_fingerprints": {
             "name": "Unconfirmed SSH host-key fingerprints"
+          },
+          "start_failures": {
+            "name": "Failed tunnel start attempts"
+          },
+          "start_retry_in_seconds": {
+            "name": "Seconds until next automatic retry"
           }
         },
         "state": {
@@ -493,10 +499,19 @@
           },
           "tunnel_running": {
             "name": "Tunnel process running"
+          },
+          "last_switch": {
+            "name": "Last successful VPS switch"
+          },
+          "switch_count": {
+            "name": "Successful VPS switches"
+          },
+          "failover_count": {
+            "name": "Automatic failovers"
           }
         },
         "state": {
-          "idle": "No switch in progress",
+          "idle": "Idle",
           "checking": "Checking VPS",
           "connecting": "Connecting",
           "restoring": "Restoring previous VPS",

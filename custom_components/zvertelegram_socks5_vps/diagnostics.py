@@ -476,6 +476,8 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
                 "suggestion": item.get("suggestion"),
                 "telegram_probe_duration_ms": item.get("telegram_probe_duration_ms"),
                 "check_duration_ms": item.get("check_duration_ms"),
+                "start_failures": item.get("start_failures"),
+                "start_retry_in_seconds": item.get("start_retry_in_seconds"),
                 "host_key_update_pending": item.get("host_key_update_pending"),
             }
         )

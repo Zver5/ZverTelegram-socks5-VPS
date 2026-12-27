@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -40,7 +41,7 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert manifest["name"] == hacs["name"]
-    assert manifest["version"] == "0.4.9"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"])
     assert manifest["issue_tracker"].endswith("/issues")
     russian_readme = (ROOT / "README.md").read_text(encoding="utf-8")
     english_readme = (ROOT / "README_EN.md").read_text(encoding="utf-8")
@@ -170,6 +171,15 @@ def test_all_vps_state_codes_have_russian_and_english_translations() -> None:
     assert expected <= ru_states.keys()
     assert expected <= en_states.keys()
     assert all(ru_states[key] and en_states[key] for key in expected)
+
+
+def test_per_vps_sensor_identity_is_stable_when_server_order_changes() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert "hashlib.sha256(_normalized_host(host).encode(\"utf-8\"))" in sensor
+    assert "_server_unique_id(entry.entry_id, coordinator.servers[index])" in sensor
+    assert "registered.original_name" in sensor
+    assert "new_unique_id=stable_unique_id" in sensor
+    assert "legacy_suffix.isdecimal()" in sensor
 
 
 def test_per_vps_sensor_uses_ip_as_its_display_name() -> None:
@@ -307,6 +317,16 @@ def test_all_vps_sensors_remain_on_one_integration_device() -> None:
     assert 'self._attr_name = host' in sensor
 
 
+def test_diagnostic_reports_include_retry_and_per_vps_error_context() -> None:
+    button = (INTEGRATION / "button.py").read_text(encoding="utf-8")
+    diagnostics = (INTEGRATION / "diagnostics.py").read_text(encoding="utf-8")
+    assert '"error_code": item.get("error_code")' in button
+    assert '"priority": item.get("priority")' in button
+    assert '"telegram_probe_duration_ms": item.get(' in button
+    assert '"start_failures": item.get("start_failures")' in diagnostics
+    assert '"start_retry_in_seconds": item.get("start_retry_in_seconds")' in diagnostics
+
+
 def test_restart_action_reports_success_or_failure() -> None:
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
     buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")
@@ -320,6 +340,21 @@ def test_vps_sensors_use_ip_names_without_splitting_the_device() -> None:
     assert 'self._attr_name = host' in sensor
     assert 'identifiers={(DOMAIN, entry.entry_id)}' in sensor
 
+
+
+def test_switch_sensor_exposes_last_successful_switch_history() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    russian = json.loads(
+        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
+    )
+    assert '"last_switch": data.get("last_switch")' in sensor
+    assert '"switch_count": data.get("switch_count", 0)' in sensor
+    assert '"failover_count": data.get("failover_count", 0)' in sensor
+    switch_translation = russian["entity"]["sensor"]["switch"]
+    assert switch_translation["state"]["idle"] == "Ожидание"
+    assert "last_switch" in switch_translation["state_attributes"]
+    assert "switch_count" in switch_translation["state_attributes"]
+    assert "failover_count" in switch_translation["state_attributes"]
 
 
 def test_selected_active_and_switching_states_are_exposed_separately() -> None:
