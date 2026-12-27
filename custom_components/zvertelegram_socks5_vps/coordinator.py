@@ -98,6 +98,53 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
     return bytes(result)
 
 
+def _validate_socks5_connect_reply(response: bytes) -> tuple[bool, str | None]:
+    """Validate the fixed SOCKS5 CONNECT reply header."""
+    if len(response) != 4:
+        return False, "Incomplete SOCKS5 CONNECT reply"
+    if response[0] != 5:
+        return False, "Invalid SOCKS5 reply version"
+    if response[2] != 0:
+        return False, "Invalid SOCKS5 reserved field"
+
+    reply_names = {
+        1: "general failure",
+        2: "connection not allowed by ruleset",
+        3: "network unreachable",
+        4: "host unreachable",
+        5: "connection refused",
+        6: "TTL expired",
+        7: "command not supported",
+        8: "address type not supported",
+    }
+    if response[1] != 0:
+        description = reply_names.get(response[1], "unknown SOCKS5 error")
+        return (
+            False,
+            f"SOCKS5 connect rejected: {description} (reply code {response[1]})",
+        )
+    if response[3] not in (1, 3, 4):
+        return False, "Invalid SOCKS5 bound address type"
+    return True, None
+
+
+def _parse_http_status_line(response: bytes) -> str | None:
+    """Return a valid HTTP/1.x final status line, or None for invalid input."""
+    if not response.endswith(b"\r\n"):
+        return None
+    status_line = response[:-2].decode("iso-8859-1")
+    parts = status_line.split(" ", 2)
+    if (
+        len(parts) < 2
+        or parts[0] not in ("HTTP/1.0", "HTTP/1.1")
+        or len(parts[1]) != 3
+        or not parts[1].isdigit()
+        or not 200 <= int(parts[1]) <= 599
+    ):
+        return None
+    return status_line
+
+
 def _probe_telegram_via_socks(
     proxy_host: str,
     proxy_port: int,
@@ -124,23 +171,9 @@ def _probe_telegram_via_socks(
             )
             raw_sock.sendall(request)
             response = _recv_exact(raw_sock, 4)
-            if response[0] != 5 or response[1] != 0:
-                reply_names = {
-                    1: "general failure",
-                    2: "connection not allowed by ruleset",
-                    3: "network unreachable",
-                    4: "host unreachable",
-                    5: "connection refused",
-                    6: "TTL expired",
-                    7: "command not supported",
-                    8: "address type not supported",
-                }
-                reply = response[1]
-                description = reply_names.get(reply, "unknown SOCKS5 error")
-                return (
-                    False,
-                    f"SOCKS5 connect rejected: {description} (reply code {reply})",
-                )
+            valid_reply, reply_error = _validate_socks5_connect_reply(response)
+            if not valid_reply:
+                return False, reply_error or "Invalid SOCKS5 CONNECT reply"
 
             address_type = response[3]
             if address_type == 1:
@@ -169,9 +202,10 @@ def _probe_telegram_via_socks(
                         break
                     response_line.extend(chunk)
 
-            if not response_line.startswith(b"HTTP/"):
+            status_line = _parse_http_status_line(bytes(response_line))
+            if status_line is None:
                 return False, "Telegram API returned no valid HTTP response"
-            return True, response_line.decode("ascii", errors="replace").strip()
+            return True, status_line
     except ConnectionRefusedError as err:
         return False, f"Local SOCKS5 listener connection refused: {err}"
     except ssl.SSLCertVerificationError as err:
@@ -1262,7 +1296,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._clear_start_failure(host)
             if previous_host is not None and previous_host != host:
                 self._switch_count += 1
-                if self.servers and host != self.servers[0]:
+                if reason != "manual" and self.servers and host != self.servers[0]:
                     self._failover_count += 1
                 self._last_switch = datetime.now(UTC).isoformat()
             self._consecutive_failures = 0
@@ -1299,6 +1333,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             restored = await self._start_active(previous_host)
             if restored:
                 self._clear_start_failure(previous_host)
+            else:
+                self._record_start_failure(previous_host)
             detail = (
                 f"Не удалось переключиться на {host}; восстановлен прежний VPS {previous_host}."
                 if restored
@@ -1545,10 +1581,6 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return results
 
-    async def async_check_now(self) -> None:
-        """Run all VPS health checks immediately."""
-        if not self._shutdown:
-            await self.async_request_refresh()
 
     async def async_switch_to(self, host: str) -> bool:
         """Manually switch to a configured VPS after checking it end to end."""
@@ -1651,11 +1683,19 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._operation_lock:
             if self._shutdown:
                 return False
-            target = self._active_host or (self.servers[0] if self.servers else None)
-            stopped = await self._stop_active()
-            restarted = bool(
-                target and stopped and await self._start_active(target)
+            target = (
+                self._active_host
+                or (self._manual_server if self._manual_server in self.servers else None)
+                or (self.servers[0] if self.servers else None)
             )
+            stopped = await self._stop_active()
+            restarted = False
+            if target and stopped:
+                restarted = await self._start_active(target)
+                if restarted:
+                    self._clear_start_failure(target)
+                else:
+                    self._record_start_failure(target)
         await self.async_request_refresh()
         if restarted:
             self._publish_notification(
