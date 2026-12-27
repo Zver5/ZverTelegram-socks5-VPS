@@ -261,6 +261,48 @@ def test_failed_failover_restores_previous_vps(
     coordinator._publish_notification.assert_not_called()
 
 
+def test_automatic_switch_respects_retry_cooldown_but_manual_switch_bypasses_it(
+    coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: 100.0)
+
+    automatic = _bare_coordinator(coordinator_module)
+    automatic._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, automatic
+    )
+    automatic._server_start_retry_after["backup.example"] = 130.0
+    automatic._stop_active = AsyncMock(return_value=True)
+    automatic._start_active = AsyncMock(return_value=True)
+
+    assert asyncio.run(automatic._switch_to("backup.example")) is False
+    automatic._stop_active.assert_not_awaited()
+    automatic._start_active.assert_not_awaited()
+
+    manual = _bare_coordinator(coordinator_module)
+    manual._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, manual
+    )
+    manual._server_start_retry_after["backup.example"] = 130.0
+
+    async def stop_active() -> bool:
+        manual._active_host = None
+        manual._active_process = None
+        return True
+
+    async def start_active(host: str) -> bool:
+        manual._active_host = host
+        manual._active_process = types.SimpleNamespace(returncode=None, pid=456)
+        return True
+
+    manual._stop_active = AsyncMock(side_effect=stop_active)
+    manual._start_active = AsyncMock(side_effect=start_active)
+
+    assert asyncio.run(manual._switch_to("backup.example", reason="manual")) is True
+    manual._stop_active.assert_awaited_once()
+    manual._start_active.assert_awaited_once_with("backup.example")
+    assert manual._start_retry_remaining("backup.example") == 0
+
+
 def test_failed_restart_does_not_retry_same_vps_as_restoration(
     coordinator_module: types.ModuleType,
 ) -> None:
