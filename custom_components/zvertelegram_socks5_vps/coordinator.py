@@ -63,6 +63,7 @@ FAILOVER_FAILURES = 2
 FAILBACK_STABLE_SECONDS = 300
 SSH_CONNECT_TIMEOUT = 8
 SOCKS_PROBE_TIMEOUT = 8
+START_RETRY_MAX_SECONDS = 300
 
 
 def _free_local_port() -> int:
@@ -128,14 +129,10 @@ def _validate_socks5_connect_reply(response: bytes) -> tuple[bool, str | None]:
 
 
 def _parse_http_status_line(response: bytes) -> str | None:
-    """Return a valid HTTP/1.x status line, or None for an incomplete response."""
+    """Return a valid HTTP/1.x final status line, or None for invalid input."""
     if not response.endswith(b"\r\n"):
         return None
-    try:
-        status_line = response[:-2].decode("ascii")
-    except UnicodeDecodeError:
-        return None
-
+    status_line = response[:-2].decode("iso-8859-1")
     parts = status_line.split(" ", 2)
     if (
         len(parts) < 2
@@ -255,6 +252,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._active_process: asyncio.subprocess.Process | None = None
         self._consecutive_failures = 0
+        self._server_start_failures: dict[str, int] = {}
+        self._server_start_retry_after: dict[str, float] = {}
         self._primary_healthy_since: float | None = None
         self._failover_count = 0
         self._last_switch: str | None = None
@@ -427,6 +426,39 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_error = None
         self._last_error_info = None
         self._last_error_signature = None
+
+    def _start_retry_remaining(self, host: str, now: float | None = None) -> int:
+        """Return the rounded-up automatic retry delay for one VPS."""
+        retry_after = self._server_start_retry_after.get(host)
+        if retry_after is None:
+            return 0
+        remaining = retry_after - (time.monotonic() if now is None else now)
+        return max(0, int(remaining + 0.999))
+
+    def _record_start_failure(self, host: str) -> None:
+        """Back off repeated automatic starts without masking local port conflicts."""
+        error_info = getattr(self, "_last_error_info", None) or {}
+        if error_info.get("code") == "socks_port_in_use":
+            # This endpoint is local and shared by every VPS; retrying another
+            # remote host cannot free a port owned by an unrelated process.
+            return
+        failures = self._server_start_failures.get(host, 0) + 1
+        self._server_start_failures[host] = failures
+        base_delay = max(15, self.check_interval)
+        multiplier = 2 ** min(failures - 1, 10)
+        delay = min(base_delay * multiplier, START_RETRY_MAX_SECONDS)
+        self._server_start_retry_after[host] = time.monotonic() + delay
+        _LOGGER.warning(
+            "Automatic tunnel start for VPS %s failed %s time(s); retry in %s seconds",
+            host,
+            failures,
+            delay,
+        )
+
+    def _clear_start_failure(self, host: str) -> None:
+        """Reset a VPS start backoff only after its persistent tunnel starts."""
+        self._server_start_failures.pop(host, None)
+        self._server_start_retry_after.pop(host, None)
 
     @property
     def manual_server(self) -> str | None:
@@ -637,9 +669,46 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _stop_process(
         self, process: asyncio.subprocess.Process | None
     ) -> None:
-        """Stop a managed SSH process without touching unrelated processes."""
+        """Stop a managed SSH child and finish cleanup before propagating cancellation."""
         if process is None:
             return
+
+        # Shield the whole cleanup operation, not just Process.wait(). If the
+        # caller (for example a coordinator refresh during HA shutdown) is
+        # cancelled, the SSH child must still be reaped and its stderr task
+        # collected before cancellation escapes this method.
+        cleanup_task = asyncio.create_task(self._stop_process_impl(process))
+        try:
+            await asyncio.shield(cleanup_task)
+        except asyncio.CancelledError:
+            # Repeated cancellation requests must not interrupt the cleanup task.
+            while not cleanup_task.done():
+                try:
+                    await asyncio.shield(cleanup_task)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    _LOGGER.exception(
+                        "SSH process cleanup failed while propagating cancellation "
+                        "for PID %s",
+                        process.pid,
+                    )
+                    break
+            if cleanup_task.done() and not cleanup_task.cancelled():
+                try:
+                    cleanup_task.result()
+                except Exception:
+                    _LOGGER.exception(
+                        "SSH process cleanup failed while propagating cancellation "
+                        "for PID %s",
+                        process.pid,
+                    )
+            raise
+
+    async def _stop_process_impl(
+        self, process: asyncio.subprocess.Process
+    ) -> None:
+        """Perform the actual termination and stream cleanup for one SSH child."""
         key = id(process)
         has_stderr_reader = key in self._forward_stderr_tasks
         if process.returncode is None:
@@ -1186,6 +1255,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _switch_to(self, host: str, reason: str = "automatic") -> bool:
         """Switch the persistent endpoint, restoring the previous VPS on failure."""
         previous_host = self._active_host
+        if reason != "manual" and self._start_retry_remaining(host) > 0:
+            _LOGGER.debug(
+                "Skipping automatic start of VPS %s during its retry cooldown", host
+            )
+            return False
         if (
             previous_host == host
             and self._active_process
@@ -1219,9 +1293,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return False
         if await self._start_active(host):
+            self._clear_start_failure(host)
             if previous_host is not None and previous_host != host:
                 self._switch_count += 1
-                if self.servers and host != self.servers[0]:
+                if reason != "manual" and self.servers and host != self.servers[0]:
                     self._failover_count += 1
                 self._last_switch = datetime.now(UTC).isoformat()
             self._consecutive_failures = 0
@@ -1239,7 +1314,16 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     previous_server=previous_host,
                 )
             return True
-        if previous_host is not None:
+        self._record_start_failure(host)
+        local_port_conflict = bool(
+            self._last_error_info
+            and self._last_error_info.get("code") == "socks_port_in_use"
+        )
+        if (
+            previous_host is not None
+            and previous_host != host
+            and not local_port_conflict
+        ):
             self._set_switch_state("restoring", previous_host, f"Не удалось подключиться к {host}")
             _LOGGER.error(
                 "Could not activate VPS %s; trying to restore %s",
@@ -1247,12 +1331,19 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 previous_host,
             )
             restored = await self._start_active(previous_host)
+            if restored:
+                self._clear_start_failure(previous_host)
+            else:
+                self._record_start_failure(previous_host)
             detail = (
                 f"Не удалось переключиться на {host}; восстановлен прежний VPS {previous_host}."
                 if restored
                 else f"Не удалось переключиться на {host} и восстановить прежний VPS {previous_host}."
             )
         else:
+            # When restarting the already-selected VPS, a second attempt against
+            # the same host is not a restoration. It only delays failover to a
+            # healthy alternative and can duplicate expensive SSH handshakes.
             detail = f"Не удалось подключиться к VPS {host}; активный туннель отсутствует."
         self._set_switch_state("error", host, detail)
         if reason == "manual":
@@ -1490,6 +1581,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return results
 
+
     async def async_switch_to(self, host: str) -> bool:
         """Manually switch to a configured VPS after checking it end to end."""
         if host not in self.servers:
@@ -1597,9 +1689,13 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     or (self.servers[0] if self.servers else None)
 )
             stopped = await self._stop_active()
-            restarted = bool(
-                target and stopped and await self._start_active(target)
-            )
+            restarted = False
+            if target and stopped:
+                restarted = await self._start_active(target)
+                if restarted:
+                    self._clear_start_failure(target)
+                else:
+                    self._record_start_failure(target)
         await self.async_request_refresh()
         if restarted:
             self._publish_notification(
@@ -1696,10 +1792,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     key=lambda item: item["host"] != self._manual_server,
                 )
             for candidate in candidates:
+                candidate_host = candidate["host"]
                 if candidate["telegram"]:
-                    attempted_hosts.add(candidate["host"])
-                    if await self._start_active(candidate["host"]):
+                    if self._start_retry_remaining(candidate_host, now) > 0:
+                        continue
+                    attempted_hosts.add(candidate_host)
+                    if await self._start_active(candidate_host):
+                        self._clear_start_failure(candidate_host)
                         break
+                    self._record_start_failure(candidate_host)
                     if (
                         self._last_error_info
                         and self._last_error_info.get("code") == "socks_port_in_use"
@@ -1714,6 +1815,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and preferred_status
                 and preferred_status["telegram"]
                 and self._manual_server != self._active_host
+                and self._start_retry_remaining(self._manual_server, now) == 0
             ):
                 attempted_hosts.add(self._manual_server)
                 await self._switch_to(self._manual_server)
@@ -1749,7 +1851,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         (
                             item["host"]
                             for item in statuses
-                            if item["telegram"] and item["host"] not in attempted_hosts
+                            if item["telegram"]
+                            and item["host"] not in attempted_hosts
+                            and self._start_retry_remaining(item["host"], now) == 0
                         ),
                         None,
                     )
@@ -1804,6 +1908,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                 if item["telegram"]
                                 and item["host"] != self._active_host
                                 and item["host"] not in attempted_hosts
+                                and self._start_retry_remaining(item["host"], now) == 0
                             ),
                             None,
                         )
@@ -1836,6 +1941,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         for item in statuses:
+            item["start_failures"] = self._server_start_failures.get(item["host"], 0)
+            item["start_retry_in_seconds"] = self._start_retry_remaining(item["host"])
             pending = self._pending_host_keys.get(item["host"])
             item["host_key_update_pending"] = pending is not None
             item["host_key_fingerprints"] = (

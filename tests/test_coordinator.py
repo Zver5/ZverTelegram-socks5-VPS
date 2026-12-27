@@ -129,6 +129,10 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._failover_count = 0
     coordinator._last_switch = None
     coordinator._consecutive_failures = 3
+    coordinator._last_error_info = None
+    coordinator._server_start_failures = {}
+    coordinator._server_start_retry_after = {}
+    coordinator.check_interval = 30
     coordinator._primary_healthy_since = 123.0
     coordinator._shutdown = False
     coordinator._switch_state = "idle"
@@ -148,6 +152,38 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._publish_notification = Mock()
     coordinator.entry = types.SimpleNamespace(entry_id="test-entry")
     return coordinator
+
+
+def test_automatic_start_backoff_grows_exponentially_and_is_bounded(
+    coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: 100.0)
+
+    expected_delays = [30, 60, 120, 240, 300, 300]
+    for failure_count, expected_delay in enumerate(expected_delays, start=1):
+        coordinator._record_start_failure("primary.example")
+        assert coordinator._server_start_failures["primary.example"] == failure_count
+        assert coordinator._server_start_retry_after["primary.example"] == (
+            100.0 + expected_delay
+        )
+        assert coordinator._start_retry_remaining("primary.example") == expected_delay
+
+    coordinator._clear_start_failure("primary.example")
+    assert coordinator._start_retry_remaining("primary.example") == 0
+    assert "primary.example" not in coordinator._server_start_failures
+
+
+def test_local_socks_port_conflict_does_not_create_per_vps_backoff(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._last_error_info = {"code": "socks_port_in_use"}
+
+    coordinator._record_start_failure("primary.example")
+
+    assert coordinator._server_start_failures == {}
+    assert coordinator._server_start_retry_after == {}
 
 
 def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
@@ -223,6 +259,106 @@ def test_failed_failover_restores_previous_vps(
         "Не удалось переключиться на backup.example; восстановлен прежний VPS primary.example.",
     )
     coordinator._publish_notification.assert_not_called()
+
+
+def test_local_port_conflict_skips_useless_restore_and_server_backoff(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    async def fail_start(host: str) -> bool:
+        coordinator._last_error_info = {"code": "socks_port_in_use"}
+        return False
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
+    coordinator._start_active = AsyncMock(side_effect=fail_start)
+
+    assert asyncio.run(coordinator._switch_to("backup.example")) is False
+
+    coordinator._start_active.assert_awaited_once_with("backup.example")
+    assert coordinator._server_start_failures == {}
+    assert coordinator._server_start_retry_after == {}
+    assert coordinator._active_host is None
+    assert coordinator._switch_state == "error"
+    assert "активный туннель отсутствует" in coordinator._switch_detail
+
+
+def test_automatic_switch_respects_retry_cooldown_but_manual_switch_bypasses_it(
+    coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: 100.0)
+
+    automatic = _bare_coordinator(coordinator_module)
+    automatic._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, automatic
+    )
+    automatic._server_start_retry_after["backup.example"] = 130.0
+    automatic._stop_active = AsyncMock(return_value=True)
+    automatic._start_active = AsyncMock(return_value=True)
+
+    assert asyncio.run(automatic._switch_to("backup.example")) is False
+    automatic._stop_active.assert_not_awaited()
+    automatic._start_active.assert_not_awaited()
+
+    manual = _bare_coordinator(coordinator_module)
+    manual._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, manual
+    )
+    manual._server_start_retry_after["backup.example"] = 130.0
+
+    async def stop_active() -> bool:
+        manual._active_host = None
+        manual._active_process = None
+        return True
+
+    async def start_active(host: str) -> bool:
+        manual._active_host = host
+        manual._active_process = types.SimpleNamespace(returncode=None, pid=456)
+        return True
+
+    manual._stop_active = AsyncMock(side_effect=stop_active)
+    manual._start_active = AsyncMock(side_effect=start_active)
+
+    assert asyncio.run(manual._switch_to("backup.example", reason="manual")) is True
+    manual._stop_active.assert_awaited_once()
+    manual._start_active.assert_awaited_once_with("backup.example")
+    assert manual._start_retry_remaining("backup.example") == 0
+
+
+def test_failed_restart_does_not_retry_same_vps_as_restoration(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+    coordinator._active_process = types.SimpleNamespace(returncode=1, pid=123)
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
+    coordinator._start_active = AsyncMock(return_value=False)
+
+    assert asyncio.run(coordinator._switch_to("primary.example")) is False
+
+    coordinator._stop_active.assert_awaited_once()
+    coordinator._start_active.assert_awaited_once_with("primary.example")
+    assert coordinator._active_host is None
+    assert coordinator._switch_state == "error"
+    assert coordinator._switch_detail == (
+        "Не удалось подключиться к VPS primary.example; активный туннель отсутствует."
+    )
 
 
 def test_failed_failover_and_failed_restore_leave_no_false_active_state(
@@ -581,6 +717,56 @@ def test_automatic_failover_waits_for_threshold_then_switches_to_backup(
     assert second["status"] == "connected"
     assert second["tunnel_running"] is True
 
+
+
+def test_stop_process_finishes_cleanup_before_propagating_cancellation(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._forward_stderr_tasks = {}
+    coordinator._forward_stderr_buffers = {}
+    coordinator._stop_process = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._stop_process, coordinator
+    )
+    coordinator._stop_process_impl = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._stop_process_impl, coordinator
+    )
+    wait_started = asyncio.Event()
+    allow_exit = asyncio.Event()
+
+    class BlockingProcess:
+        pid = 321
+        returncode: int | None = None
+        stderr = None
+
+        def terminate(self) -> None:
+            return None
+
+        async def wait(self) -> int:
+            wait_started.set()
+            await allow_exit.wait()
+            self.returncode = 0
+            return 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", b""
+
+    process = BlockingProcess()
+
+    async def cancel_during_cleanup() -> None:
+        task = asyncio.create_task(coordinator._stop_process(process))
+        await wait_started.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        # Repeated cancellation must not interrupt the shielded cleanup task.
+        allow_exit.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_during_cleanup())
+    assert process.returncode == 0
 
 
 def test_recovery_keeps_record_when_live_process_identity_is_unverifiable(
@@ -1229,6 +1415,7 @@ def test_ssh_arguments_ignore_user_ssh_configuration(
 
     assert args[:4] == ["ssh", "-F", "/dev/null", "-N"]
 
+
 @pytest.mark.parametrize(
     ("active_host", "manual_server", "expected_host"),
     [
@@ -1255,6 +1442,8 @@ def test_restart_tunnel_uses_active_then_manual_then_primary_vps(
     coordinator._last_error = None
     coordinator.socks_host = "127.0.0.1"
     coordinator.socks_port = 1081
+    coordinator._server_start_failures[expected_host] = 2
+    coordinator._server_start_retry_after[expected_host] = time.monotonic() + 120
 
     succeeded = asyncio.run(coordinator.async_restart_tunnel())
 
@@ -1262,6 +1451,8 @@ def test_restart_tunnel_uses_active_then_manual_then_primary_vps(
     coordinator._stop_active.assert_awaited_once_with()
     coordinator._start_active.assert_awaited_once_with(expected_host)
     coordinator.async_request_refresh.assert_awaited_once_with()
+    assert expected_host not in coordinator._server_start_failures
+    assert coordinator._start_retry_remaining(expected_host) == 0
 
 @pytest.mark.parametrize(
     ("reply", "expected_valid"),
@@ -1303,3 +1494,84 @@ def test_http_probe_requires_a_complete_valid_status_line(
     expected: str | None,
 ) -> None:
     assert coordinator_module._parse_http_status_line(response) == expected
+
+@pytest.mark.parametrize(
+    ("reason", "expected_failovers"),
+    [("automatic", 1), ("manual", 0)],
+)
+def test_failover_counter_excludes_manual_switches(
+    coordinator_module: types.ModuleType,
+    reason: str,
+    expected_failovers: int,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    async def start_active(host: str) -> bool:
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(returncode=None, pid=456)
+        return True
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
+    coordinator._start_active = AsyncMock(side_effect=start_active)
+
+    assert asyncio.run(coordinator._switch_to("backup.example", reason=reason))
+    assert coordinator._switch_count == 1
+    assert coordinator._failover_count == expected_failovers
+
+
+def test_failed_restore_records_backoff_for_both_vps(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    async def fail_start(host: str) -> bool:
+        coordinator._last_error_info = {"code": "ssh_connection_timeout"}
+        return False
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
+    coordinator._start_active = AsyncMock(side_effect=fail_start)
+
+    assert asyncio.run(coordinator._switch_to("backup.example")) is False
+    assert coordinator._server_start_failures == {
+        "backup.example": 1,
+        "primary.example": 1,
+    }
+
+
+def test_manual_tunnel_restart_records_backoff_when_start_fails(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._active_host = None
+    coordinator._manual_server = "backup.example"
+    coordinator._stop_active = AsyncMock(return_value=True)
+
+    async def fail_start(host: str) -> bool:
+        coordinator._last_error_info = {"code": "ssh_connection_timeout"}
+        coordinator._last_error = "SSH connection timed out"
+        return False
+
+    coordinator._start_active = AsyncMock(side_effect=fail_start)
+    coordinator.async_request_refresh = AsyncMock()
+
+    assert asyncio.run(coordinator.async_restart_tunnel()) is False
+    coordinator._start_active.assert_awaited_once_with("backup.example")
+    assert coordinator._server_start_failures["backup.example"] == 1
+    assert coordinator._start_retry_remaining("backup.example") > 0
+

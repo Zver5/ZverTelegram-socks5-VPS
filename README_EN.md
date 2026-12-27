@@ -178,7 +178,7 @@ All integration entities are grouped under one Home Assistant device.
 The VPS switching sensor also exposes the last successful switch time, total successful switches, and automatic failover count. Additional attributes include consecutive failures, last-check time, and probe durations. Per-VPS sensor IDs do not depend on list position; legacy entries are migrated to stable IDs when Home Assistant retains the original server name.
 
 **Buttons**
-- **Check all VPS without restarting the tunnel** runs separate temporary probes and leaves the active endpoint untouched.
+- **Check all VPS without restarting the tunnel** runs separate temporary probes and leaves the active endpoint untouched. The button stores a `diagnostic_report` attribute with per-VPS priority, state, error code, SSH/Telegram reachability, and probe durations.
 - **Restart the SOCKS5 tunnel** restarts only the integration-managed SSH process. If there is no active process, it uses the saved manual preference, or the primary VPS if no manual preference exists.
 - **Confirm verified SSH host key** appears only after a host-key mismatch and requires an independent fingerprint check first.
 
