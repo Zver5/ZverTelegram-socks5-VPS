@@ -261,6 +261,36 @@ def test_failed_failover_restores_previous_vps(
     coordinator._publish_notification.assert_not_called()
 
 
+def test_local_port_conflict_skips_useless_restore_and_server_backoff(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    async def fail_start(host: str) -> bool:
+        coordinator._last_error_info = {"code": "socks_port_in_use"}
+        return False
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
+    coordinator._start_active = AsyncMock(side_effect=fail_start)
+
+    assert asyncio.run(coordinator._switch_to("backup.example")) is False
+
+    coordinator._start_active.assert_awaited_once_with("backup.example")
+    assert coordinator._server_start_failures == {}
+    assert coordinator._server_start_retry_after == {}
+    assert coordinator._active_host is None
+    assert coordinator._switch_state == "error"
+    assert "активный туннель отсутствует" in coordinator._switch_detail
+
+
 def test_automatic_switch_respects_retry_cooldown_but_manual_switch_bypasses_it(
     coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
