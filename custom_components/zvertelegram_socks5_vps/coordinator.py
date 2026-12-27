@@ -1490,11 +1490,6 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return results
 
-    async def async_check_now(self) -> None:
-        """Run all VPS health checks immediately."""
-        if not self._shutdown:
-            await self.async_request_refresh()
-
     async def async_switch_to(self, host: str) -> bool:
         """Manually switch to a configured VPS after checking it end to end."""
         if host not in self.servers:
