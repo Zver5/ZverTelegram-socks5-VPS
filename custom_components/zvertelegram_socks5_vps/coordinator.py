@@ -1727,10 +1727,6 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         status_by_host = {item["host"]: item for item in statuses}
         now = time.monotonic()
-        for item in statuses:
-            host = item["host"]
-            item["start_failures"] = self._server_start_failures.get(host, 0)
-            item["start_retry_in_seconds"] = self._start_retry_remaining(host, now)
         # Do not retry the same VPS multiple times during one refresh cycle.
         attempted_hosts: set[str] = set()
 
@@ -1891,6 +1887,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         for item in statuses:
+            item["start_failures"] = self._server_start_failures.get(item["host"], 0)
+            item["start_retry_in_seconds"] = self._start_retry_remaining(item["host"])
             pending = self._pending_host_keys.get(item["host"])
             item["host_key_update_pending"] = pending is not None
             item["host_key_fingerprints"] = (
