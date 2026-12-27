@@ -411,7 +411,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         failures = self._server_start_failures.get(host, 0) + 1
         self._server_start_failures[host] = failures
         base_delay = max(15, self.check_interval)
-        delay = min(base_delay * (2 ** (failures - 1)), START_RETRY_MAX_SECONDS)
+        multiplier = 2 ** min(failures - 1, 10)
+        delay = min(base_delay * multiplier, START_RETRY_MAX_SECONDS)
         self._server_start_retry_after[host] = time.monotonic() + delay
         _LOGGER.warning(
             "Automatic tunnel start for VPS %s failed %s time(s); retry in %s seconds",
