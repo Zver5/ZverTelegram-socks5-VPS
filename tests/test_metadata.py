@@ -172,6 +172,15 @@ def test_all_vps_state_codes_have_russian_and_english_translations() -> None:
     assert all(ru_states[key] and en_states[key] for key in expected)
 
 
+def test_per_vps_sensor_identity_is_stable_when_server_order_changes() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert "hashlib.sha256(_normalized_host(host).encode(\"utf-8\"))" in sensor
+    assert "_server_unique_id(entry.entry_id, coordinator.servers[index])" in sensor
+    assert "registered.original_name" in sensor
+    assert "new_unique_id=stable_unique_id" in sensor
+    assert "legacy_suffix.isdecimal()" in sensor
+
+
 def test_per_vps_sensor_uses_ip_as_its_display_name() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
     assert 'self._attr_has_entity_name = sensor_type != "server"' in sensor

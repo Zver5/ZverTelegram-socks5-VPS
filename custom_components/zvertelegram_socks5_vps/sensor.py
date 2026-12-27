@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -22,6 +24,7 @@ async def async_setup_entry(
 ) -> None:
     """Create overall, active VPS, Telegram, and per-VPS sensors."""
     coordinator: TunnelManagerCoordinator = hass.data[DOMAIN][entry.entry_id]
+    _migrate_legacy_server_unique_ids(hass, entry, coordinator.servers)
     entities: list[TunnelManagerSensor] = [
         TunnelManagerSensor(coordinator, entry, "status"),
         TunnelManagerSensor(coordinator, entry, "active"),
@@ -35,6 +38,50 @@ async def async_setup_entry(
         for index, _host in enumerate(coordinator.servers)
     )
     async_add_entities(entities)
+
+
+def _normalized_host(host: str) -> str:
+    """Normalize a configured host for stable entity identity."""
+    return host.rstrip(".").casefold()
+
+
+def _server_unique_id(entry_id: str, host: str) -> str:
+    """Build a stable per-VPS unique ID independent of list position."""
+    digest = hashlib.sha256(_normalized_host(host).encode("utf-8")).hexdigest()[:16]
+    return f"{entry_id}_server_{digest}"
+
+
+def _migrate_legacy_server_unique_ids(
+    hass: HomeAssistant, entry: ConfigEntry, servers: list[str]
+) -> None:
+    """Migrate index-based VPS sensors only when their original host is known."""
+    registry = entity_registry.async_get(hass)
+    configured_hosts = {_normalized_host(host): host for host in servers}
+    legacy_prefix = f"{entry.entry_id}_server_"
+
+    for registered in tuple(registry.entities.values()):
+        if registered.config_entry_id != entry.entry_id:
+            continue
+        if registered.platform != DOMAIN or not registered.unique_id.startswith(
+            legacy_prefix
+        ):
+            continue
+        legacy_suffix = registered.unique_id.removeprefix(legacy_prefix)
+        if not legacy_suffix.isdecimal() or not registered.original_name:
+            continue
+
+        host = configured_hosts.get(_normalized_host(registered.original_name))
+        if host is None:
+            continue
+        stable_unique_id = _server_unique_id(entry.entry_id, host)
+        existing_entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, stable_unique_id
+        )
+        if existing_entity_id is None:
+            # Keep the existing entity_id and its history while changing identity.
+            registry.async_update_entity(
+                registered.entity_id, new_unique_id=stable_unique_id
+            )
 
 
 class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEntity):
@@ -54,7 +101,11 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
         self.index = index
         self._attr_has_entity_name = sensor_type != "server"
         suffix = f"_{index + 1}" if index is not None else ""
-        self._attr_unique_id = f"{entry.entry_id}_{sensor_type}{suffix}"
+        self._attr_unique_id = (
+            _server_unique_id(entry.entry_id, coordinator.servers[index])
+            if sensor_type == "server" and index is not None
+            else f"{entry.entry_id}_{sensor_type}{suffix}"
+        )
         self._attr_translation_key = sensor_type
         if sensor_type == "server" and index is not None:
             # Show the configured VPS address as the sensor name.
