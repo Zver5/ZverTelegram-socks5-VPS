@@ -1857,6 +1857,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                 if item["telegram"]
                                 and item["host"] != self._active_host
                                 and item["host"] not in attempted_hosts
+                                and self._start_retry_remaining(item["host"], now) == 0
                             ),
                             None,
                         )
