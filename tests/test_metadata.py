@@ -316,6 +316,16 @@ def test_all_vps_sensors_remain_on_one_integration_device() -> None:
     assert 'self._attr_name = host' in sensor
 
 
+def test_diagnostic_reports_include_retry_and_per_vps_error_context() -> None:
+    button = (INTEGRATION / "button.py").read_text(encoding="utf-8")
+    diagnostics = (INTEGRATION / "diagnostics.py").read_text(encoding="utf-8")
+    assert '"error_code": item.get("error_code")' in button
+    assert '"priority": item.get("priority")' in button
+    assert '"telegram_probe_duration_ms": item.get(' in button
+    assert '"start_failures": item.get("start_failures")' in diagnostics
+    assert '"start_retry_in_seconds": item.get("start_retry_in_seconds")' in diagnostics
+
+
 def test_restart_action_reports_success_or_failure() -> None:
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
     buttons = (INTEGRATION / "button.py").read_text(encoding="utf-8")

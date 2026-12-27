@@ -147,11 +147,16 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
                 [
                     {
                         "vps": f"VPS {index + 1}",
+                        "priority": item.get("priority"),
                         "state": item.get("state"),
+                        "error_code": item.get("error_code"),
                         "message": item.get("detail"),
                         "suggestion": item.get("suggestion"),
                         "ssh": bool(item.get("ssh")),
                         "telegram": bool(item.get("telegram")),
+                        "telegram_probe_duration_ms": item.get(
+                            "telegram_probe_duration_ms"
+                        ),
                         "check_duration_ms": item.get("check_duration_ms"),
                     }
                     for index, item in enumerate(results)
