@@ -1558,6 +1558,7 @@ def test_manual_tunnel_restart_records_backoff_when_start_fails(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
+    coordinator._operation_lock = asyncio.Lock()
     coordinator._active_host = None
     coordinator._manual_server = "backup.example"
     coordinator._stop_active = AsyncMock(return_value=True)
