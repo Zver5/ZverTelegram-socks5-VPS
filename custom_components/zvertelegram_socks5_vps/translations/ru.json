@@ -216,6 +216,12 @@
           },
           "host_key_fingerprints": {
             "name": "Неподтверждённые fingerprint SSH-ключей"
+          },
+          "start_failures": {
+            "name": "Количество неудачных запусков туннеля"
+          },
+          "start_retry_in_seconds": {
+            "name": "Ожидание до следующей автоматической попытки (с)"
           }
         },
         "state": {

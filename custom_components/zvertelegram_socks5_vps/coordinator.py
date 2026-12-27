@@ -63,6 +63,7 @@ FAILOVER_FAILURES = 2
 FAILBACK_STABLE_SECONDS = 300
 SSH_CONNECT_TIMEOUT = 8
 SOCKS_PROBE_TIMEOUT = 8
+START_RETRY_MAX_SECONDS = 300
 
 
 def _free_local_port() -> int:
@@ -217,6 +218,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._active_process: asyncio.subprocess.Process | None = None
         self._consecutive_failures = 0
+        self._server_start_failures: dict[str, int] = {}
+        self._server_start_retry_after: dict[str, float] = {}
         self._primary_healthy_since: float | None = None
         self._failover_count = 0
         self._last_switch: str | None = None
@@ -389,6 +392,38 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_error = None
         self._last_error_info = None
         self._last_error_signature = None
+
+    def _start_retry_remaining(self, host: str, now: float | None = None) -> int:
+        """Return the rounded-up automatic retry delay for one VPS."""
+        retry_after = self._server_start_retry_after.get(host)
+        if retry_after is None:
+            return 0
+        remaining = retry_after - (time.monotonic() if now is None else now)
+        return max(0, int(remaining + 0.999))
+
+    def _record_start_failure(self, host: str) -> None:
+        """Back off repeated automatic starts without masking local port conflicts."""
+        error_info = self._last_error_info or {}
+        if error_info.get("code") == "socks_port_in_use":
+            # This endpoint is local and shared by every VPS; retrying another
+            # remote host cannot free a port owned by an unrelated process.
+            return
+        failures = self._server_start_failures.get(host, 0) + 1
+        self._server_start_failures[host] = failures
+        base_delay = max(15, self.check_interval)
+        delay = min(base_delay * (2 ** (failures - 1)), START_RETRY_MAX_SECONDS)
+        self._server_start_retry_after[host] = time.monotonic() + delay
+        _LOGGER.warning(
+            "Automatic tunnel start for VPS %s failed %s time(s); retry in %s seconds",
+            host,
+            failures,
+            delay,
+        )
+
+    def _clear_start_failure(self, host: str) -> None:
+        """Reset a VPS start backoff only after its persistent tunnel starts."""
+        self._server_start_failures.pop(host, None)
+        self._server_start_retry_after.pop(host, None)
 
     @property
     def manual_server(self) -> str | None:
@@ -1171,6 +1206,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _switch_to(self, host: str, reason: str = "automatic") -> bool:
         """Switch the persistent endpoint, restoring the previous VPS on failure."""
         previous_host = self._active_host
+        if reason != "manual" and self._start_retry_remaining(host) > 0:
+            _LOGGER.debug(
+                "Skipping automatic start of VPS %s during its retry cooldown", host
+            )
+            return False
         if (
             previous_host == host
             and self._active_process
@@ -1204,6 +1244,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return False
         if await self._start_active(host):
+            self._clear_start_failure(host)
             if previous_host is not None and previous_host != host:
                 self._switch_count += 1
                 if self.servers and host != self.servers[0]:
@@ -1224,7 +1265,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     previous_server=previous_host,
                 )
             return True
-        if previous_host is not None and previous_host != host:
+        if reason != "manual":
+            self._record_start_failure(host)
+        local_port_conflict = bool(
+            self._last_error_info
+            and self._last_error_info.get("code") == "socks_port_in_use"
+        )
+        if (
+            previous_host is not None
+            and previous_host != host
+            and not local_port_conflict
+        ):
             self._set_switch_state("restoring", previous_host, f"Не удалось подключиться к {host}")
             _LOGGER.error(
                 "Could not activate VPS %s; trying to restore %s",
@@ -1232,6 +1283,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 previous_host,
             )
             restored = await self._start_active(previous_host)
+            if restored:
+                self._clear_start_failure(previous_host)
             detail = (
                 f"Не удалось переключиться на {host}; восстановлен прежний VPS {previous_host}."
                 if restored
@@ -1674,6 +1727,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         status_by_host = {item["host"]: item for item in statuses}
         now = time.monotonic()
+        for item in statuses:
+            host = item["host"]
+            item["start_failures"] = self._server_start_failures.get(host, 0)
+            item["start_retry_in_seconds"] = self._start_retry_remaining(host, now)
         # Do not retry the same VPS multiple times during one refresh cycle.
         attempted_hosts: set[str] = set()
 
@@ -1685,10 +1742,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     key=lambda item: item["host"] != self._manual_server,
                 )
             for candidate in candidates:
+                candidate_host = candidate["host"]
                 if candidate["telegram"]:
-                    attempted_hosts.add(candidate["host"])
-                    if await self._start_active(candidate["host"]):
+                    if self._start_retry_remaining(candidate_host, now) > 0:
+                        continue
+                    attempted_hosts.add(candidate_host)
+                    if await self._start_active(candidate_host):
+                        self._clear_start_failure(candidate_host)
                         break
+                    self._record_start_failure(candidate_host)
                     if (
                         self._last_error_info
                         and self._last_error_info.get("code") == "socks_port_in_use"

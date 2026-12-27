@@ -129,6 +129,9 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._failover_count = 0
     coordinator._last_switch = None
     coordinator._consecutive_failures = 3
+    coordinator._server_start_failures = {}
+    coordinator._server_start_retry_after = {}
+    coordinator.check_interval = 30
     coordinator._primary_healthy_since = 123.0
     coordinator._shutdown = False
     coordinator._switch_state = "idle"
@@ -148,6 +151,38 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._publish_notification = Mock()
     coordinator.entry = types.SimpleNamespace(entry_id="test-entry")
     return coordinator
+
+
+def test_automatic_start_backoff_grows_exponentially_and_is_bounded(
+    coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    monkeypatch.setattr(coordinator_module.time, "monotonic", lambda: 100.0)
+
+    expected_delays = [30, 60, 120, 240, 300, 300]
+    for failure_count, expected_delay in enumerate(expected_delays, start=1):
+        coordinator._record_start_failure("primary.example")
+        assert coordinator._server_start_failures["primary.example"] == failure_count
+        assert coordinator._server_start_retry_after["primary.example"] == (
+            100.0 + expected_delay
+        )
+        assert coordinator._start_retry_remaining("primary.example") == expected_delay
+
+    coordinator._clear_start_failure("primary.example")
+    assert coordinator._start_retry_remaining("primary.example") == 0
+    assert "primary.example" not in coordinator._server_start_failures
+
+
+def test_local_socks_port_conflict_does_not_create_per_vps_backoff(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._last_error_info = {"code": "socks_port_in_use"}
+
+    coordinator._record_start_failure("primary.example")
+
+    assert coordinator._server_start_failures == {}
+    assert coordinator._server_start_retry_after == {}
 
 
 def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(

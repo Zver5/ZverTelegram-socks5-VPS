@@ -216,6 +216,12 @@
           },
           "host_key_fingerprints": {
             "name": "Unconfirmed SSH host-key fingerprints"
+          },
+          "start_failures": {
+            "name": "Failed tunnel start attempts"
+          },
+          "start_retry_in_seconds": {
+            "name": "Seconds until next automatic retry"
           }
         },
         "state": {
