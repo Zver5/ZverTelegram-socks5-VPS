@@ -1262,3 +1262,44 @@ def test_restart_tunnel_uses_active_then_manual_then_primary_vps(
     coordinator._stop_active.assert_awaited_once_with()
     coordinator._start_active.assert_awaited_once_with(expected_host)
     coordinator.async_request_refresh.assert_awaited_once_with()
+
+@pytest.mark.parametrize(
+    ("reply", "expected_valid"),
+    [
+        (b"\x05\x00\x00\x01", True),
+        (b"\x04\x00\x00\x01", False),
+        (b"\x05\x00\x01\x01", False),
+        (b"\x05\x05\x00\x01", False),
+        (b"\x05\x00\x00\x09", False),
+    ],
+)
+def test_socks5_connect_reply_header_is_validated(
+    coordinator_module: types.ModuleType,
+    reply: bytes,
+    expected_valid: bool,
+) -> None:
+    valid, _error = coordinator_module._validate_socks5_connect_reply(reply)
+    assert valid is expected_valid
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (b"HTTP/1.1 200 OK\r\n", "HTTP/1.1 200 OK"),
+        (b"HTTP/1.0 404 Not Found\r\n", "HTTP/1.0 404 Not Found"),
+        (b"HTTP/1.1 503\r\n", "HTTP/1.1 503"),
+        (b"HTTP/1.1 199 Early Hint\r\n", None),
+        (b"HTTP/1.1 700 Invalid\r\n", None),
+        (b"HTTP/1.1 abc Invalid\r\n", None),
+        (b"HTTP/2 200 OK\r\n", None),
+        (b"HTTP/1.1 200 OK\n", None),
+        (b"HTTP/1.1 200", None),
+        (b"not an HTTP response\r\n", None),
+    ],
+)
+def test_http_probe_requires_a_complete_valid_status_line(
+    coordinator_module: types.ModuleType,
+    response: bytes,
+    expected: str | None,
+) -> None:
+    assert coordinator_module._parse_http_status_line(response) == expected
