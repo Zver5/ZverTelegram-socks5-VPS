@@ -322,6 +322,21 @@ def test_vps_sensors_use_ip_names_without_splitting_the_device() -> None:
 
 
 
+def test_switch_sensor_exposes_last_successful_switch_history() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    russian = json.loads(
+        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
+    )
+    assert '"last_switch": data.get("last_switch")' in sensor
+    assert '"switch_count": data.get("switch_count", 0)' in sensor
+    assert '"failover_count": data.get("failover_count", 0)' in sensor
+    switch_translation = russian["entity"]["sensor"]["switch"]
+    assert switch_translation["state"]["idle"] == "Ожидание"
+    assert "last_switch" in switch_translation["state_attributes"]
+    assert "switch_count" in switch_translation["state_attributes"]
+    assert "failover_count" in switch_translation["state_attributes"]
+
+
 def test_selected_active_and_switching_states_are_exposed_separately() -> None:
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")

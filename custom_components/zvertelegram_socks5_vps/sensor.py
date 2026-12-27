@@ -143,6 +143,9 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "detail": data.get("switch_detail"),
                 "active_server": data.get("active_server"),
                 "tunnel_running": data.get("tunnel_running", False),
+                "last_switch": data.get("last_switch"),
+                "switch_count": data.get("switch_count", 0),
+                "failover_count": data.get("failover_count", 0),
             }
         if self.sensor_type == "active":
             return {
