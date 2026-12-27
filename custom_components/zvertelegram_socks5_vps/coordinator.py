@@ -1558,7 +1558,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._operation_lock:
             if self._shutdown:
                 return False
-            target = self._active_host or (self.servers[0] if self.servers else None)
+            target = (
+    self._active_host
+    or (self._manual_server if self._manual_server in self.servers else None)
+    or (self.servers[0] if self.servers else None)
+)
             stopped = await self._stop_active()
             restarted = bool(
                 target and stopped and await self._start_active(target)

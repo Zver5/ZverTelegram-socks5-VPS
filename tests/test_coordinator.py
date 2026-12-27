@@ -1228,3 +1228,37 @@ def test_ssh_arguments_ignore_user_ssh_configuration(
     args = coordinator._ssh_args("vps.example", "127.0.0.1:1081")
 
     assert args[:4] == ["ssh", "-F", "/dev/null", "-N"]
+
+@pytest.mark.parametrize(
+    ("active_host", "manual_server", "expected_host"),
+    [
+        ("primary.example", "backup.example", "primary.example"),
+        (None, "backup.example", "backup.example"),
+        (None, None, "primary.example"),
+    ],
+)
+def test_restart_tunnel_uses_active_then_manual_then_primary_vps(
+    coordinator_module: types.ModuleType,
+    active_host: str | None,
+    manual_server: str | None,
+    expected_host: str,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator.servers = ["primary.example", "backup.example"]
+    coordinator._active_host = active_host
+    coordinator._manual_server = manual_server
+    coordinator._operation_lock = asyncio.Lock()
+    coordinator._shutdown = False
+    coordinator._stop_active = AsyncMock(return_value=True)
+    coordinator._start_active = AsyncMock(return_value=True)
+    coordinator.async_request_refresh = AsyncMock()
+    coordinator._last_error = None
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+
+    succeeded = asyncio.run(coordinator.async_restart_tunnel())
+
+    assert succeeded
+    coordinator._stop_active.assert_awaited_once_with()
+    coordinator._start_active.assert_awaited_once_with(expected_host)
+    coordinator.async_request_refresh.assert_awaited_once_with()
