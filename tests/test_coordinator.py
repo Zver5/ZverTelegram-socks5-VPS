@@ -233,7 +233,13 @@ def test_failed_restart_does_not_retry_same_vps_as_restoration(
         coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
     )
     coordinator._active_process = types.SimpleNamespace(returncode=1, pid=123)
-    coordinator._stop_active = AsyncMock(return_value=True)
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
     coordinator._start_active = AsyncMock(return_value=False)
 
     assert asyncio.run(coordinator._switch_to("primary.example")) is False
