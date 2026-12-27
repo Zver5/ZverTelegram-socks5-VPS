@@ -1414,3 +1414,165 @@ def test_ssh_arguments_ignore_user_ssh_configuration(
     args = coordinator._ssh_args("vps.example", "127.0.0.1:1081")
 
     assert args[:4] == ["ssh", "-F", "/dev/null", "-N"]
+
+
+@pytest.mark.parametrize(
+    ("active_host", "manual_server", "expected_host"),
+    [
+        ("primary.example", "backup.example", "primary.example"),
+        (None, "backup.example", "backup.example"),
+        (None, None, "primary.example"),
+    ],
+)
+def test_restart_tunnel_uses_active_then_manual_then_primary_vps(
+    coordinator_module: types.ModuleType,
+    active_host: str | None,
+    manual_server: str | None,
+    expected_host: str,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator.servers = ["primary.example", "backup.example"]
+    coordinator._active_host = active_host
+    coordinator._manual_server = manual_server
+    coordinator._operation_lock = asyncio.Lock()
+    coordinator._shutdown = False
+    coordinator._stop_active = AsyncMock(return_value=True)
+    coordinator._start_active = AsyncMock(return_value=True)
+    coordinator.async_request_refresh = AsyncMock()
+    coordinator._last_error = None
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+    coordinator._server_start_failures[expected_host] = 2
+    coordinator._server_start_retry_after[expected_host] = time.monotonic() + 120
+
+    succeeded = asyncio.run(coordinator.async_restart_tunnel())
+
+    assert succeeded
+    coordinator._stop_active.assert_awaited_once_with()
+    coordinator._start_active.assert_awaited_once_with(expected_host)
+    coordinator.async_request_refresh.assert_awaited_once_with()
+    assert expected_host not in coordinator._server_start_failures
+    assert coordinator._start_retry_remaining(expected_host) == 0
+
+@pytest.mark.parametrize(
+    ("reply", "expected_valid"),
+    [
+        (b"\x05\x00\x00\x01", True),
+        (b"\x04\x00\x00\x01", False),
+        (b"\x05\x00\x01\x01", False),
+        (b"\x05\x05\x00\x01", False),
+        (b"\x05\x00\x00\x09", False),
+    ],
+)
+def test_socks5_connect_reply_header_is_validated(
+    coordinator_module: types.ModuleType,
+    reply: bytes,
+    expected_valid: bool,
+) -> None:
+    valid, _error = coordinator_module._validate_socks5_connect_reply(reply)
+    assert valid is expected_valid
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (b"HTTP/1.1 200 OK\r\n", "HTTP/1.1 200 OK"),
+        (b"HTTP/1.0 404 Not Found\r\n", "HTTP/1.0 404 Not Found"),
+        (b"HTTP/1.1 503\r\n", "HTTP/1.1 503"),
+        (b"HTTP/1.1 199 Early Hint\r\n", None),
+        (b"HTTP/1.1 700 Invalid\r\n", None),
+        (b"HTTP/1.1 abc Invalid\r\n", None),
+        (b"HTTP/2 200 OK\r\n", None),
+        (b"HTTP/1.1 200 OK\n", None),
+        (b"HTTP/1.1 200", None),
+        (b"not an HTTP response\r\n", None),
+    ],
+)
+def test_http_probe_requires_a_complete_valid_status_line(
+    coordinator_module: types.ModuleType,
+    response: bytes,
+    expected: str | None,
+) -> None:
+    assert coordinator_module._parse_http_status_line(response) == expected
+
+@pytest.mark.parametrize(
+    ("reason", "expected_failovers"),
+    [("automatic", 1), ("manual", 0)],
+)
+def test_failover_counter_excludes_manual_switches(
+    coordinator_module: types.ModuleType,
+    reason: str,
+    expected_failovers: int,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    async def start_active(host: str) -> bool:
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(returncode=None, pid=456)
+        return True
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
+    coordinator._start_active = AsyncMock(side_effect=start_active)
+
+    assert asyncio.run(coordinator._switch_to("backup.example", reason=reason))
+    assert coordinator._switch_count == 1
+    assert coordinator._failover_count == expected_failovers
+
+
+def test_failed_restore_records_backoff_for_both_vps(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    async def fail_start(host: str) -> bool:
+        coordinator._last_error_info = {"code": "ssh_connection_timeout"}
+        return False
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
+    coordinator._start_active = AsyncMock(side_effect=fail_start)
+
+    assert asyncio.run(coordinator._switch_to("backup.example")) is False
+    assert coordinator._server_start_failures == {
+        "backup.example": 1,
+        "primary.example": 1,
+    }
+
+
+def test_manual_tunnel_restart_records_backoff_when_start_fails(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._operation_lock = asyncio.Lock()
+    coordinator._active_host = None
+    coordinator._manual_server = "backup.example"
+    coordinator._stop_active = AsyncMock(return_value=True)
+
+    async def fail_start(host: str) -> bool:
+        coordinator._last_error_info = {"code": "ssh_connection_timeout"}
+        coordinator._last_error = "SSH connection timed out"
+        return False
+
+    coordinator._start_active = AsyncMock(side_effect=fail_start)
+    coordinator.async_request_refresh = AsyncMock()
+
+    assert asyncio.run(coordinator.async_restart_tunnel()) is False
+    coordinator._start_active.assert_awaited_once_with("backup.example")
+    assert coordinator._server_start_failures["backup.example"] == 1
+    assert coordinator._start_retry_remaining("backup.example") > 0
+
