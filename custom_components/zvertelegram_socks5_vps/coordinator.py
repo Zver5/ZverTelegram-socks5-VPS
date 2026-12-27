@@ -647,14 +647,28 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             await asyncio.shield(cleanup_task)
         except asyncio.CancelledError:
-            try:
-                await asyncio.shield(cleanup_task)
-            except Exception:
-                _LOGGER.exception(
-                    "SSH process cleanup failed while propagating cancellation "
-                    "for PID %s",
-                    process.pid,
-                )
+            # Repeated cancellation requests must not interrupt the cleanup task.
+            while not cleanup_task.done():
+                try:
+                    await asyncio.shield(cleanup_task)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    _LOGGER.exception(
+                        "SSH process cleanup failed while propagating cancellation "
+                        "for PID %s",
+                        process.pid,
+                    )
+                    break
+            if cleanup_task.done() and not cleanup_task.cancelled():
+                try:
+                    cleanup_task.result()
+                except Exception:
+                    _LOGGER.exception(
+                        "SSH process cleanup failed while propagating cancellation "
+                        "for PID %s",
+                        process.pid,
+                    )
             raise
 
     async def _stop_process_impl(

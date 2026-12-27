@@ -728,7 +728,9 @@ def test_stop_process_finishes_cleanup_before_propagating_cancellation(
         await wait_started.wait()
         task.cancel()
         await asyncio.sleep(0)
-        # The shielded cleanup task must remain alive after its caller is cancelled.
+        task.cancel()
+        await asyncio.sleep(0)
+        # Repeated cancellation must not interrupt the shielded cleanup task.
         allow_exit.set()
         with pytest.raises(asyncio.CancelledError):
             await task
