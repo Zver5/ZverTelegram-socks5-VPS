@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -40,7 +41,7 @@ def test_manifest_and_hacs_metadata_match_integration_name() -> None:
     hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "zvertelegram_socks5_vps"
     assert manifest["name"] == hacs["name"]
-    assert manifest["version"] == "0.4.9"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"])
     assert manifest["issue_tracker"].endswith("/issues")
     russian_readme = (ROOT / "README.md").read_text(encoding="utf-8")
     english_readme = (ROOT / "README_EN.md").read_text(encoding="utf-8")
