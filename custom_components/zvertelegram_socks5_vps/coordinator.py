@@ -1224,7 +1224,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     previous_server=previous_host,
                 )
             return True
-        if previous_host is not None:
+        if previous_host is not None and previous_host != host:
             self._set_switch_state("restoring", previous_host, f"Не удалось подключиться к {host}")
             _LOGGER.error(
                 "Could not activate VPS %s; trying to restore %s",
@@ -1238,6 +1238,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else f"Не удалось переключиться на {host} и восстановить прежний VPS {previous_host}."
             )
         else:
+            # When restarting the already-selected VPS, a second attempt against
+            # the same host is not a restoration. It only delays failover to a
+            # healthy alternative and can duplicate expensive SSH handshakes.
             detail = f"Не удалось подключиться к VPS {host}; активный туннель отсутствует."
         self._set_switch_state("error", host, detail)
         if reason == "manual":

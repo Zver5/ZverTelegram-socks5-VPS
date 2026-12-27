@@ -225,6 +225,28 @@ def test_failed_failover_restores_previous_vps(
     coordinator._publish_notification.assert_not_called()
 
 
+def test_failed_restart_does_not_retry_same_vps_as_restoration(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._switch_to = types.MethodType(
+        coordinator_module.TunnelManagerCoordinator._switch_to, coordinator
+    )
+    coordinator._active_process = types.SimpleNamespace(returncode=1, pid=123)
+    coordinator._stop_active = AsyncMock(return_value=True)
+    coordinator._start_active = AsyncMock(return_value=False)
+
+    assert asyncio.run(coordinator._switch_to("primary.example")) is False
+
+    coordinator._stop_active.assert_awaited_once()
+    coordinator._start_active.assert_awaited_once_with("primary.example")
+    assert coordinator._active_host is None
+    assert coordinator._switch_state == "error"
+    assert coordinator._switch_detail == (
+        "Не удалось подключиться к VPS primary.example; активный туннель отсутствует."
+    )
+
+
 def test_failed_failover_and_failed_restore_leave_no_false_active_state(
     coordinator_module: types.ModuleType,
 ) -> None:
