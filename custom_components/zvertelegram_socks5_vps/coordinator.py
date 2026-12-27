@@ -403,7 +403,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _record_start_failure(self, host: str) -> None:
         """Back off repeated automatic starts without masking local port conflicts."""
-        error_info = self._last_error_info or {}
+        error_info = getattr(self, "_last_error_info", None) or {}
         if error_info.get("code") == "socks_port_in_use":
             # This endpoint is local and shared by every VPS; retrying another
             # remote host cannot free a port owned by an unrelated process.

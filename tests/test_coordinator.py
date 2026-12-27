@@ -129,6 +129,7 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._failover_count = 0
     coordinator._last_switch = None
     coordinator._consecutive_failures = 3
+    coordinator._last_error_info = None
     coordinator._server_start_failures = {}
     coordinator._server_start_retry_after = {}
     coordinator.check_interval = 30
