@@ -1675,7 +1675,7 @@ def test_telegram_probe_does_not_retry_permanent_tls_failure(
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
     probe = coordinator_module.ServerProbe(coordinator)
-    probe._telegram_probe = AsyncMock(
+    coordinator._telegram_probe = AsyncMock(
         return_value=(False, "TLS certificate verification failed")
     )
 
@@ -1691,7 +1691,7 @@ def test_telegram_probe_stops_retrying_when_ssh_process_exits(
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
     probe = coordinator_module.ServerProbe(coordinator)
-    probe._telegram_probe = AsyncMock(
+    coordinator._telegram_probe = AsyncMock(
         side_effect=ConnectionError("SOCKS5 peer closed during method negotiation")
     )
     process = types.SimpleNamespace(returncode=255)
