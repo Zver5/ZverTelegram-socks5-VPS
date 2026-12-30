@@ -128,6 +128,26 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._switch_count = 0
     coordinator._failover_count = 0
     coordinator._last_switch = None
+    coordinator._last_switch_reason = None
+    coordinator._last_switch_from = None
+    coordinator._last_switch_to = None
+    coordinator._last_failover_reason = None
+    coordinator._last_failover_from = None
+    coordinator._last_failover_to = None
+    coordinator._last_failover_at = None
+    coordinator._last_probe_at = None
+    coordinator._last_success_at = None
+    coordinator._last_recovery_at = None
+    coordinator._last_recovery_duration_seconds = None
+    coordinator._server_telemetry = {}
+    coordinator._outage_tracker = module.TunnelOutageTracker()
+    coordinator._last_error_signature = None
+    coordinator._last_error = None
+    coordinator._manual_server = None
+    coordinator._pending_host_keys = {}
+    coordinator.hass = types.SimpleNamespace(
+        bus=types.SimpleNamespace(async_fire=Mock())
+    )
     coordinator._consecutive_failures = 3
     coordinator._last_error_info = None
     coordinator._start_backoff = module.ServerStartBackoff()
@@ -402,6 +422,133 @@ def test_automatic_switch_respects_retry_cooldown_but_manual_switch_bypasses_it(
     manual._stop_active.assert_awaited_once()
     manual._start_active.assert_awaited_once_with("backup.example")
     assert manual._start_retry_remaining("backup.example") == 0
+
+
+
+def test_server_probe_telemetry_preserves_last_success_and_records_failure(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator.servers = ["primary.example"]
+    coordinator._active_host = None
+    coordinator._active_process = None
+    coordinator._prepare_known_hosts = AsyncMock()
+    coordinator._start_active = AsyncMock(return_value=False)
+    coordinator._record_start_failure = Mock()
+    coordinator._start_retry_remaining = Mock(return_value=0)
+
+    success_status = {
+        "host": "primary.example",
+        "label": "VPS 1",
+        "priority": 1,
+        "state": "telegram_available",
+        "ssh": True,
+        "telegram": True,
+        "error_code": None,
+        "detail": "HTTP/1.1 200 OK",
+        "suggestion": None,
+        "technical_detail": "",
+        "check_duration_ms": 12.0,
+        "telegram_probe_duration_ms": 5.0,
+    }
+    first = asyncio.run(
+        coordinator._async_update_data_locked(
+            prechecked_statuses={"primary.example": dict(success_status)}
+        )
+    )
+    first_row = first["servers"][0]
+    last_success = first_row["last_success_at"]
+    assert first_row["last_probe_at"] is not None
+    assert last_success is not None
+    assert first["last_probe_at"] is not None
+
+    failure_status = {
+        **success_status,
+        "state": "ssh_connect_timeout",
+        "ssh": False,
+        "telegram": False,
+        "error_code": "ssh_connect_timeout",
+        "detail": "SSH connection timed out.",
+        "technical_detail": "root@primary.example: connect timed out",
+    }
+    second = asyncio.run(
+        coordinator._async_update_data_locked(
+            prechecked_statuses={"primary.example": failure_status}
+        )
+    )
+    second_row = second["servers"][0]
+
+    assert second_row["last_probe_at"] is not None
+    assert second_row["last_success_at"] == last_success
+    assert second_row["last_failure_at"] is not None
+    assert second_row["last_failure_code"] == "ssh_connect_timeout"
+
+
+def test_successful_active_probe_updates_global_last_success(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator.servers = ["primary.example"]
+    coordinator._active_host = "primary.example"
+    coordinator._active_process = types.SimpleNamespace(returncode=None, pid=123)
+    coordinator._check_active = AsyncMock(
+        return_value={
+            "host": "primary.example",
+            "label": "VPS 1",
+            "priority": 1,
+            "state": "telegram_available",
+            "ssh": True,
+            "telegram": True,
+            "error_code": None,
+            "detail": "HTTP/1.1 200 OK",
+            "suggestion": None,
+            "technical_detail": "",
+            "check_duration_ms": 12.0,
+            "telegram_probe_duration_ms": 5.0,
+        }
+    )
+
+    data = asyncio.run(coordinator._async_update_data_locked(prechecked_statuses={}))
+
+    assert data["last_probe_at"] is not None
+    assert data["last_success_at"] == data["last_probe_at"]
+    assert data["servers"][0]["last_success_at"] == data["last_probe_at"]
+
+def test_switch_to_records_structured_failover_reason(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._active_host = "primary.example"
+    coordinator._active_process = types.SimpleNamespace(returncode=None, pid=123)
+
+    async def stop_active() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    async def start_active(host: str) -> bool:
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(returncode=None, pid=456)
+        return True
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_active)
+    coordinator._start_active = AsyncMock(side_effect=start_active)
+
+    assert asyncio.run(
+        coordinator._switch_to(
+            "backup.example",
+            reason="automatic_failover",
+            failure_reason="ssh_connect_timeout",
+        )
+    ) is True
+
+    assert coordinator._last_switch_reason == "automatic_failover"
+    assert coordinator._last_switch_from == "primary.example"
+    assert coordinator._last_switch_to == "backup.example"
+    assert coordinator._last_failover_reason == "ssh_connect_timeout"
+    assert coordinator._last_failover_from == "primary.example"
+    assert coordinator._last_failover_to == "backup.example"
+    assert coordinator._last_failover_at is not None
 
 
 def test_failed_restart_does_not_retry_same_vps_as_restoration(

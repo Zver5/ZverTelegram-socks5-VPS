@@ -190,6 +190,19 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "last_error_code": data.get("last_error_code"),
                 "last_error_suggestion": data.get("last_error_suggestion"),
                 "last_check": data.get("last_check"),
+                "last_probe_at": data.get("last_probe_at"),
+                "last_success_at": data.get("last_success_at"),
+                "last_recovery_at": data.get("last_recovery_at"),
+                "last_recovery_duration_seconds": data.get(
+                    "last_recovery_duration_seconds"
+                ),
+                "last_switch_reason": data.get("last_switch_reason"),
+                "last_switch_from": data.get("last_switch_from"),
+                "last_switch_to": data.get("last_switch_to"),
+                "last_failover_reason": data.get("last_failover_reason"),
+                "last_failover_from": data.get("last_failover_from"),
+                "last_failover_to": data.get("last_failover_to"),
+                "last_failover_at": data.get("last_failover_at"),
                 "telegram_probe_duration_ms": data.get("telegram_probe_duration_ms"),
                 "check_duration_ms": data.get("check_duration_ms"),
             }

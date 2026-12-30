@@ -266,6 +266,18 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_error_signature: str | None = None
         self._server_error_signatures: dict[str, str] = {}
         self._switch_count = 0
+        self._last_switch_reason: str | None = None
+        self._last_switch_from: str | None = None
+        self._last_switch_to: str | None = None
+        self._last_failover_reason: str | None = None
+        self._last_failover_from: str | None = None
+        self._last_failover_to: str | None = None
+        self._last_failover_at: str | None = None
+        self._last_probe_at: str | None = None
+        self._last_success_at: str | None = None
+        self._last_recovery_at: str | None = None
+        self._last_recovery_duration_seconds: float | None = None
+        self._server_telemetry: dict[str, dict[str, Any]] = {}
         self._switch_state = "idle"
         self._switch_target: str | None = None
         self._switch_detail: str | None = None
@@ -1305,7 +1317,12 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.exception("Could not remove stopped SSH process metadata")
         return True
 
-    async def _switch_to(self, host: str, reason: str = "automatic") -> bool:
+    async def _switch_to(
+        self,
+        host: str,
+        reason: str = "automatic",
+        failure_reason: str | None = None,
+    ) -> bool:
         """Switch the persistent endpoint, restoring the previous VPS on failure."""
         previous_host = self._active_host
         if reason != "manual" and self._start_retry_remaining(host) > 0:
@@ -1348,24 +1365,53 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if await self._start_active(host):
             self._clear_start_failure(host)
             if previous_host is not None and previous_host != host:
+                switched_at = datetime.now(UTC).isoformat()
                 self._switch_count += 1
                 if reason != "manual" and self.servers and host != self.servers[0]:
                     self._failover_count += 1
-                self._last_switch = datetime.now(UTC).isoformat()
+                self._last_switch = switched_at
+                self._last_switch_reason = reason
+                self._last_switch_from = previous_host
+                self._last_switch_to = host
+                if reason in {"automatic", "automatic_failover", "active_start_failed"}:
+                    self._last_failover_at = switched_at
+                    self._last_failover_from = previous_host
+                    self._last_failover_to = host
+                    self._last_failover_reason = failure_reason or reason
             self._consecutive_failures = 0
             self._primary_healthy_since = None
             self._set_switch_state("idle")
             _LOGGER.warning("Active Telegram tunnel switched to VPS %s", host)
             if previous_host is not None and previous_host != host:
+                reason_labels = {
+                    "manual": "ручное переключение",
+                    "manual_preference": "выбранный пользователем приоритет",
+                    "primary_recovered": "основной VPS восстановился",
+                    "active_recovery": "восстановление активного VPS",
+                    "active_start_failed": "ошибка запуска активного туннеля",
+                    "automatic_failover": "активный VPS недоступен",
+                    "automatic": "автоматический выбор",
+                }
                 self._publish_notification(
                     "vps_switched",
                     "Переключение VPS",
                     f"Туннель переключён с {previous_host} на {host}. "
-                    f"Причина: {'ручное переключение' if reason == 'manual' else 'автоматический выбор'}.",
+                    f"Причина: {reason_labels.get(reason, reason)}."
+                    + (
+                        f" Код причины: {failure_reason}."
+                        if failure_reason
+                        else ""
+                    ),
                     f"switch_{self.entry.entry_id}",
                     active_server=host,
                     previous_server=previous_host,
+                    switch_reason=reason,
+                    failure_reason=failure_reason,
                 )
+            persistent_notification.async_dismiss(
+                self.hass,
+                f"{DOMAIN}_manual_switch_{self.entry.entry_id}",
+            )
             return True
         self._record_start_failure(host)
         local_port_conflict = bool(
@@ -1449,12 +1495,20 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _update_outage_notification(self, telegram_available: bool) -> None:
-        """Notify only after a sustained full tunnel outage, then once on recovery."""
+        """Track recovery duration and maintain one current outage notification."""
+        was_unavailable = self._outage_tracker.unavailable_since is not None
         event = self._outage_tracker.update(telegram_available, time.monotonic())
         outage_id = f"{DOMAIN}_outage_{self.entry.entry_id}"
+        recovered_id = f"{DOMAIN}_recovered_{self.entry.entry_id}"
         if telegram_available:
             persistent_notification.async_dismiss(self.hass, outage_id)
+            if was_unavailable:
+                self._last_recovery_at = datetime.now(UTC).isoformat()
+                self._last_recovery_duration_seconds = (
+                    self._outage_tracker.last_outage_duration_seconds
+                )
         if event == "outage":
+            persistent_notification.async_dismiss(self.hass, recovered_id)
             reason = self._last_error or "Причина пока не определена."
             suggestion = (
                 self._last_error_info.get("suggestion", "Проверь настройки VPS.")
@@ -1474,15 +1528,23 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 f"outage_{self.entry.entry_id}",
             )
         elif event == "recovered":
+            duration = self._last_recovery_duration_seconds
+            duration_text = (
+                f"Длительность перерыва: {duration:.1f} с.\n"
+                if duration is not None
+                else ""
+            )
             message = (
                 "Доступ к Telegram API через SOCKS5 восстановлен.\n"
-                f"Активный VPS: {self._active_host or 'не выбран'}."
+                f"Активный VPS: {self._active_host or 'не выбран'}.\n"
+                f"{duration_text}"
             )
             self._publish_notification(
                 "recovered",
                 "Туннель Telegram восстановлен",
                 message,
                 f"recovered_{self.entry.entry_id}",
+                recovery_duration_seconds=duration,
             )
 
     async def async_confirm_host_key(self, host: str) -> bool:
@@ -1975,6 +2037,26 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if host_key_error:
                 await self._handle_host_key_mismatch(item["host"], host_key_error)
 
+        probe_at = datetime.now(UTC).isoformat()
+        self._last_probe_at = probe_at
+        for item in statuses:
+            host = item["host"]
+            telemetry = self._server_telemetry.setdefault(host, {})
+            telemetry["last_probe_at"] = probe_at
+            if item.get("telegram"):
+                telemetry["last_success_at"] = probe_at
+            else:
+                telemetry["last_failure_at"] = probe_at
+                telemetry["last_failure_code"] = (
+                    item.get("error_code") or item.get("state")
+                )
+            item.update(telemetry)
+
+        if statuses and statuses[0].get("telegram"):
+            persistent_notification.async_dismiss(
+                self.hass, f"{DOMAIN}_primary_vps_{self.entry.entry_id}"
+            )
+
         for item in statuses:
             _LOGGER.debug(
                 "VPS health %s (%s): SSH=%s Telegram=%s state=%s",
@@ -2048,7 +2130,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and self._start_retry_remaining(self._manual_server, now) == 0
             ):
                 attempted_hosts.add(self._manual_server)
-                await self._switch_to(self._manual_server)
+                await self._switch_to(
+                    self._manual_server, reason="manual_preference"
+                )
             active_status = status_by_host.get(self._active_host)
             active_ok = bool(active_status and active_status["telegram"])
             process_alive = (
@@ -2061,7 +2145,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # proof that the configured local tunnel is back in service.
                 failed_active_host = self._active_host
                 attempted_hosts.add(failed_active_host)
-                await self._switch_to(failed_active_host)
+                await self._switch_to(
+                    failed_active_host, reason="active_recovery"
+                )
                 process_alive = (
                     self._active_process is not None
                     and self._active_process.returncode is None
@@ -2095,7 +2181,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             failed_active_host,
                             fallback_host,
                         )
-                        await self._switch_to(fallback_host)
+                        await self._switch_to(
+                            fallback_host,
+                            reason="active_start_failed",
+                            failure_reason=(
+                                self._last_error_info.get("code")
+                                if self._last_error_info
+                                else "active_tunnel_restart_failed"
+                            ),
+                        )
                         process_alive = (
                             self._active_process is not None
                             and self._active_process.returncode is None
@@ -2114,7 +2208,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if self._primary_healthy_since is None:
                         self._primary_healthy_since = now
                     elif now - self._primary_healthy_since >= FAILBACK_STABLE_SECONDS:
-                        if not await self._switch_to(self.servers[0]):
+                        if not await self._switch_to(
+                            self.servers[0], reason="primary_recovered"
+                        ):
                             # A failed failback must not be retried every refresh;
                             # require another full stability window before trying.
                             self._primary_healthy_since = now
@@ -2145,7 +2241,16 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                     if candidate:
                         attempted_hosts.add(candidate)
-                        await self._switch_to(candidate)
+                        await self._switch_to(
+                            candidate,
+                            reason="automatic_failover",
+                            failure_reason=(
+                                active_status.get("error_code")
+                                or active_status.get("state")
+                                if active_status
+                                else "active_vps_unavailable"
+                            ),
+                        )
                     elif (
                         self._active_process is not None
                         and self._active_process.returncode is not None
@@ -2183,6 +2288,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             active_process_running and active_row and active_row["telegram"]
         )
         if telegram_available:
+            self._last_success_at = probe_at
             tunnel_status = "connected"
             self._clear_last_error()
         elif active_row and active_row.get("error_code"):
@@ -2234,6 +2340,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "failover_count": self._failover_count,
             "switch_count": self._switch_count,
             "last_switch": self._last_switch,
+            "last_switch_reason": self._last_switch_reason,
+            "last_switch_from": self._last_switch_from,
+            "last_switch_to": self._last_switch_to,
+            "last_failover_reason": self._last_failover_reason,
+            "last_failover_from": self._last_failover_from,
+            "last_failover_to": self._last_failover_to,
+            "last_failover_at": self._last_failover_at,
+            "last_probe_at": self._last_probe_at,
+            "last_success_at": self._last_success_at,
+            "last_recovery_at": self._last_recovery_at,
+            "last_recovery_duration_seconds": self._last_recovery_duration_seconds,
             "last_error": self._last_error,
             "last_error_code": (
                 self._last_error_info.get("code") if self._last_error_info else None
