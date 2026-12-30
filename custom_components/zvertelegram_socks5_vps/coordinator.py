@@ -355,8 +355,14 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         known_hosts_file: str | None = None,
     ) -> asyncio.subprocess.Process:
         """Start an SSH dynamic forward and continuously drain its stderr."""
+        dynamic_forward = f"{bind_host}:{port}"
+        ssh_args = (
+            self._ssh_args(host, dynamic_forward, known_hosts_file)
+            if known_hosts_file is not None
+            else self._ssh_args(host, dynamic_forward)
+        )
         process = await asyncio.create_subprocess_exec(
-            *self._ssh_args(host, f"{bind_host}:{port}", known_hosts_file),
+            *ssh_args,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
