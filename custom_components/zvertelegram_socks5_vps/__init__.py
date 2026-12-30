@@ -96,9 +96,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload platforms and stop the managed SSH tunnel."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        coordinator: TunnelManagerCoordinator | None = hass.data[DOMAIN].pop(
-            entry.entry_id, None
+        domain_data = hass.data.get(DOMAIN)
+        coordinator: TunnelManagerCoordinator | None = (
+            domain_data.get(entry.entry_id) if domain_data is not None else None
         )
         if coordinator:
+            # Keep the coordinator registered until cleanup succeeds. If stopping
+            # the managed SSH process is interrupted or fails, Home Assistant can
+            # retry unload without losing the only owner of its recovery state.
             await coordinator.async_stop()
+            if domain_data.get(entry.entry_id) is coordinator:
+                domain_data.pop(entry.entry_id)
     return unload_ok

@@ -28,6 +28,7 @@ def integration_module(monkeypatch: pytest.MonkeyPatch) -> tuple[types.ModuleTyp
     class FakeCoordinator:
         instances: list[FakeCoordinator] = []
         first_refresh_error: BaseException | None = None
+        stop_error: BaseException | None = None
 
         def __init__(self, hass: object, entry: object) -> None:
             self.hass = hass
@@ -46,9 +47,13 @@ def integration_module(monkeypatch: pytest.MonkeyPatch) -> tuple[types.ModuleTyp
 
         async def async_stop(self) -> None:
             self.calls.append("stop")
+            error = type(self).stop_error
+            if error is not None:
+                raise error
 
     FakeCoordinator.instances = []
     FakeCoordinator.first_refresh_error = None
+    FakeCoordinator.stop_error = None
 
     homeassistant = types.ModuleType("homeassistant")
     homeassistant.__path__ = []  # type: ignore[attr-defined]
@@ -218,6 +223,57 @@ def test_unload_stops_coordinator_only_after_platforms_unload(
         entry, integration.PLATFORMS
     )
     assert coordinator.calls == ["stop"]
+    assert entry.entry_id not in hass.data[integration.DOMAIN]
+
+
+def test_platform_setup_failure_stops_coordinator_and_removes_partial_entry(
+    integration_module: tuple[types.ModuleType, type], tmp_path: Path
+) -> None:
+    integration, coordinator_type = integration_module
+    hass = _hass()
+    hass.config_entries.async_forward_entry_setups.side_effect = RuntimeError(
+        "platform setup failed"
+    )
+    entry = _entry(_private_key(tmp_path))
+
+    async def exercise() -> None:
+        with pytest.raises(RuntimeError, match="platform setup failed"):
+            await integration.async_setup_entry(hass, entry)
+
+    asyncio.run(exercise())
+
+    coordinator = coordinator_type.instances[-1]
+    assert coordinator.calls == ["load_preferences", "first_refresh", "stop"]
+    assert entry.entry_id not in hass.data[integration.DOMAIN]
+
+
+def test_unload_stop_failure_keeps_coordinator_registered_for_retry(
+    integration_module: tuple[types.ModuleType, type], tmp_path: Path
+) -> None:
+    integration, coordinator_type = integration_module
+    coordinator_type.stop_error = RuntimeError("SSH cleanup failed")
+    hass = _hass()
+    entry = _entry(_private_key(tmp_path))
+    coordinator = coordinator_type(hass, entry)
+    hass.data[integration.DOMAIN] = {entry.entry_id: coordinator}
+
+    async def failed_unload() -> None:
+        with pytest.raises(RuntimeError, match="SSH cleanup failed"):
+            await integration.async_unload_entry(hass, entry)
+
+    asyncio.run(failed_unload())
+
+    assert coordinator.calls == ["stop"]
+    assert hass.data[integration.DOMAIN][entry.entry_id] is coordinator
+
+    coordinator_type.stop_error = None
+
+    async def retry_unload() -> None:
+        assert await integration.async_unload_entry(hass, entry) is True
+
+    asyncio.run(retry_unload())
+
+    assert coordinator.calls == ["stop", "stop"]
     assert entry.entry_id not in hass.data[integration.DOMAIN]
 
 
