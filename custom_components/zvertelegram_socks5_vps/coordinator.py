@@ -155,6 +155,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Serialize manual selections without blocking tunnel operations during
         # their read-only temporary SSH health probes.
         self._manual_switch_lock = asyncio.Lock()
+        self._manual_switch_generation = 0
+        self._manual_switch_in_progress = False
         # Manual diagnostics use independent temporary SSH probes and must not
         # block tunnel control or periodic refreshes.
         self._manual_diagnostics_lock = asyncio.Lock()
@@ -1510,6 +1512,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async with self._operation_lock:
                 if self._shutdown or host not in self.servers:
                     return False
+                self._manual_switch_generation += 1
+                manual_switch_generation = self._manual_switch_generation
                 # Remember the user's choice even if the VPS is temporarily
                 # unreachable. The selector must not silently jump back to Auto.
                 self._manual_server = host
@@ -1528,59 +1532,75 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     switched = False
                     needs_probe = True
                     probe_index = self.servers.index(host)
+                    self._manual_switch_in_progress = True
 
             if needs_probe:
-                # The temporary SSH child is independent of the persistent tunnel.
-                # Do not hold the operation lock while waiting for network timeouts.
-                probe = await self._probe_server(
-                    host,
-                    probe_index,
-                    handle_host_key_mismatch=False,
-                )
-                async with self._operation_lock:
-                    if (
-                        self._shutdown
-                        or host not in self.servers
-                        or self._manual_server != host
-                    ):
-                        return False
-                    host_key_error = probe.get("_host_key_error")
-                    if host_key_error:
-                        await self._handle_host_key_mismatch(host, host_key_error)
-                    if not probe.get("telegram"):
-                        self._set_switch_state(
-                            "error",
-                            host,
-                            str(probe.get("detail") or "Проверка VPS не пройдена."),
-                        )
-                        _LOGGER.warning(
-                            "Manual switch to VPS %s was not performed: %s (%s)",
-                            host,
-                            probe.get("detail"),
-                            probe.get("technical_detail"),
-                        )
-                        self._publish_notification(
-                            "manual_switch_failed",
-                            "Не удалось переключиться на выбранный VPS",
-                            f"VPS: `{host}`.\n\n"
-                            f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
-                            f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
-                            f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
-                            f"manual_switch_{self.entry.entry_id}",
-                            target_server=host,
-                            error_code=probe.get("error_code"),
-                            suggestion=probe.get("suggestion"),
-                        )
-                        switched = False
-                    elif (
-                        host == self._active_host
-                        and self._active_process is not None
-                        and self._active_process.returncode is None
-                    ):
-                        switched = True
-                        self._set_switch_state("idle")
-                    else:
-                        switched = await self._switch_to(host, reason="manual")
+                try:
+                    # The temporary SSH child is independent of the persistent
+                    # tunnel. Do not hold the operation lock during network waits.
+                    probe = await self._probe_server(
+                        host,
+                        probe_index,
+                        handle_host_key_mismatch=False,
+                    )
+                    async with self._operation_lock:
+                        if (
+                            self._shutdown
+                            or host not in self.servers
+                            or self._manual_server != host
+                        ):
+                            return False
+                        host_key_error = probe.get("_host_key_error")
+                        if host_key_error:
+                            await self._handle_host_key_mismatch(
+                                host, host_key_error
+                            )
+                        if not probe.get("telegram"):
+                            self._set_switch_state(
+                                "error",
+                                host,
+                                str(
+                                    probe.get("detail")
+                                    or "Проверка VPS не пройдена."
+                                ),
+                            )
+                            _LOGGER.warning(
+                                "Manual switch to VPS %s was not performed: %s (%s)",
+                                host,
+                                probe.get("detail"),
+                                probe.get("technical_detail"),
+                            )
+                            self._publish_notification(
+                                "manual_switch_failed",
+                                "Не удалось переключиться на выбранный VPS",
+                                f"VPS: `{host}`.\n\n"
+                                f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
+                                f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
+                                f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
+                                f"manual_switch_{self.entry.entry_id}",
+                                target_server=host,
+                                error_code=probe.get("error_code"),
+                                suggestion=probe.get("suggestion"),
+                            )
+                            switched = False
+                        elif (
+                            host == self._active_host
+                            and self._active_process is not None
+                            and self._active_process.returncode is None
+                        ):
+                            switched = True
+                            self._set_switch_state("idle")
+                        else:
+                            switched = await self._switch_to(
+                                host, reason="manual"
+                            )
+                finally:
+                    async with self._operation_lock:
+                        if (
+                            self._manual_switch_generation
+                            == manual_switch_generation
+                        ):
+                            self._manual_switch_in_progress = False
 
         await self.async_request_refresh()
         return switched
@@ -1594,6 +1614,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async with self._operation_lock:
                 if self._shutdown or not self.servers or self.servers[0] != primary:
                     return False
+                self._manual_switch_generation += 1
+                manual_switch_generation = self._manual_switch_generation
                 self._manual_server = None
                 await self._async_save_preferences()
                 if (
@@ -1608,62 +1630,73 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._set_switch_state("checking", primary)
                     switched = False
                     needs_probe = True
+                    self._manual_switch_in_progress = True
 
             if needs_probe:
-                probe = await self._probe_server(
-                    primary,
-                    0,
-                    handle_host_key_mismatch=False,
-                )
-                async with self._operation_lock:
-                    if (
-                        self._shutdown
-                        or not self.servers
-                        or self.servers[0] != primary
-                        or self._manual_server is not None
-                    ):
-                        return False
-                    host_key_error = probe.get("_host_key_error")
-                    if host_key_error:
-                        await self._handle_host_key_mismatch(primary, host_key_error)
-                    if probe.get("telegram"):
+                try:
+                    probe = await self._probe_server(
+                        primary,
+                        0,
+                        handle_host_key_mismatch=False,
+                    )
+                    async with self._operation_lock:
                         if (
-                            primary == self._active_host
-                            and self._active_process is not None
-                            and self._active_process.returncode is None
+                            self._shutdown
+                            or not self.servers
+                            or self.servers[0] != primary
+                            or self._manual_server is not None
                         ):
-                            switched = True
-                            self._set_switch_state("idle")
-                        else:
-                            switched = await self._switch_to(
-                                primary, reason="manual"
+                            return False
+                        host_key_error = probe.get("_host_key_error")
+                        if host_key_error:
+                            await self._handle_host_key_mismatch(
+                                primary, host_key_error
                             )
-                    else:
-                        self._set_switch_state(
-                            "error",
-                            primary,
-                            str(
-                                probe.get("detail")
-                                or "Проверка основного VPS не пройдена."
-                            ),
-                        )
-                        _LOGGER.warning(
-                            "Primary VPS %s is not healthy yet; automatic selection remains enabled",
-                            primary,
-                        )
-                        self._publish_notification(
-                            "primary_vps_unavailable",
-                            "Основной VPS пока недоступен",
-                            f"Основной VPS: `{primary}`.\n\n"
-                            f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
-                            f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
-                            f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
-                            f"primary_vps_{self.entry.entry_id}",
-                            target_server=primary,
-                            error_code=probe.get("error_code"),
-                            suggestion=probe.get("suggestion"),
-                        )
-                        switched = False
+                        if probe.get("telegram"):
+                            if (
+                                primary == self._active_host
+                                and self._active_process is not None
+                                and self._active_process.returncode is None
+                            ):
+                                switched = True
+                                self._set_switch_state("idle")
+                            else:
+                                switched = await self._switch_to(
+                                    primary, reason="manual"
+                                )
+                        else:
+                            self._set_switch_state(
+                                "error",
+                                primary,
+                                str(
+                                    probe.get("detail")
+                                    or "Проверка основного VPS не пройдена."
+                                ),
+                            )
+                            _LOGGER.warning(
+                                "Primary VPS %s is not healthy yet; automatic selection remains enabled",
+                                primary,
+                            )
+                            self._publish_notification(
+                                "primary_vps_unavailable",
+                                "Основной VPS пока недоступен",
+                                f"Основной VPS: `{primary}`.\n\n"
+                                f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
+                                f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
+                                f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
+                                f"primary_vps_{self.entry.entry_id}",
+                                target_server=primary,
+                                error_code=probe.get("error_code"),
+                                suggestion=probe.get("suggestion"),
+                            )
+                            switched = False
+                finally:
+                    async with self._operation_lock:
+                        if (
+                            self._manual_switch_generation
+                            == manual_switch_generation
+                        ):
+                            self._manual_switch_in_progress = False
 
         await self.async_request_refresh()
         return switched
@@ -1716,56 +1749,75 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Probe standby VPSs outside the tunnel-operation critical section."""
-        async with self._operation_lock:
-            if self._shutdown:
-                return self.data or {}
-            await self._prepare_known_hosts()
-            servers = tuple(self.servers)
-            active_host = self._active_host
-            active_process = self._active_process
-            known_hosts = self.known_hosts
-
-        # Temporary SSH probes may take several seconds per VPS. Keep them out of
-        # the shared operation lock and isolate their known_hosts snapshot from
-        # concurrent trust updates during manual switch/host-key actions.
-        with tempfile.TemporaryDirectory(
-            prefix="zvertelegram-refresh-"
-        ) as temp_dir:
-            diagnostic_known_hosts = str(Path(temp_dir) / "known_hosts")
-            await self.hass.async_add_executor_job(
-                shutil.copyfile, known_hosts, diagnostic_known_hosts
-            )
-            await self.hass.async_add_executor_job(
-                os.chmod, diagnostic_known_hosts, 0o600
-            )
-            probed_statuses: dict[str, dict[str, Any]] = {}
-            active_process_running = (
-                active_process is not None and active_process.returncode is None
-            )
-            for index, host in enumerate(servers):
+        while True:
+            async with self._operation_lock:
                 if self._shutdown:
-                    break
-                if host == active_host and active_process_running:
-                    # The active listener is checked against its real process
-                    # after reacquiring the lock; don't probe it as a standby.
-                    continue
-                probed_statuses[host] = await self._probe_server(
-                    host,
-                    index,
-                    known_hosts_file=diagnostic_known_hosts,
-                    handle_host_key_mismatch=False,
-                )
+                    return self.data or {}
+                wait_for_manual_switch = self._manual_switch_in_progress
+                if not wait_for_manual_switch:
+                    manual_switch_generation = self._manual_switch_generation
+                    await self._prepare_known_hosts()
+                    servers = tuple(self.servers)
+                    active_host = self._active_host
+                    active_process = self._active_process
+                    known_hosts = self.known_hosts
 
-        async with self._operation_lock:
-            if self._shutdown:
-                return self.data or {}
-            if tuple(self.servers) != servers:
-                # The config changed while probes were in flight. Discard stale
-                # observations; the next scheduled refresh uses the new options.
-                return self.data or {}
-            return await self._async_update_data_locked(
-                prechecked_statuses=probed_statuses,
-            )
+            if wait_for_manual_switch:
+                # A manual selection is authoritative. Wait for its probe and
+                # switch result, then take a fresh snapshot rather than applying
+                # standby observations collected before or during that action.
+                async with self._manual_switch_lock:
+                    pass
+                continue
+
+            # Temporary SSH probes may take several seconds per VPS. Keep them out
+            # of the shared operation lock and isolate their known_hosts snapshot
+            # from concurrent trust updates during manual switch/host-key actions.
+            with tempfile.TemporaryDirectory(
+                prefix="zvertelegram-refresh-"
+            ) as temp_dir:
+                diagnostic_known_hosts = str(Path(temp_dir) / "known_hosts")
+                await self.hass.async_add_executor_job(
+                    shutil.copyfile, known_hosts, diagnostic_known_hosts
+                )
+                await self.hass.async_add_executor_job(
+                    os.chmod, diagnostic_known_hosts, 0o600
+                )
+                probed_statuses: dict[str, dict[str, Any]] = {}
+                active_process_running = (
+                    active_process is not None and active_process.returncode is None
+                )
+                for index, host in enumerate(servers):
+                    if self._shutdown:
+                        break
+                    if host == active_host and active_process_running:
+                        # The active listener is checked against its real process
+                        # after reacquiring the lock; don't probe it as a standby.
+                        continue
+                    probed_statuses[host] = await self._probe_server(
+                        host,
+                        index,
+                        known_hosts_file=diagnostic_known_hosts,
+                        handle_host_key_mismatch=False,
+                    )
+
+            async with self._operation_lock:
+                if self._shutdown:
+                    return self.data or {}
+                if tuple(self.servers) != servers:
+                    # The config changed while probes were in flight. Discard stale
+                    # observations; the next scheduled refresh uses the new options.
+                    return self.data or {}
+                if (
+                    self._manual_switch_in_progress
+                    or self._manual_switch_generation != manual_switch_generation
+                ):
+                    # A manual action began while these observations were in flight.
+                    # Restart the refresh after that action has applied its result.
+                    continue
+                return await self._async_update_data_locked(
+                    prechecked_statuses=probed_statuses,
+                )
 
     async def _async_update_data_locked(
         self,
