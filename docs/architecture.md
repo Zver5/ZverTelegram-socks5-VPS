@@ -55,6 +55,7 @@ SSH шифрует участок Home Assistant ↔ VPS. HTTPS/TLS защища
 | `coordinator.py` | Оркестрация проверок, процессов, failover/failback, состояния и уведомлений |
 | `process.py` | Чтение идентичности Linux-процесса, проверка listener ownership и безопасное завершение |
 | `host_keys.py` | Сканирование SSH host keys, fingerprint и безопасная атомарная замена dedicated known_hosts |
+| `probe.py` | SOCKS5 handshake и HTTPS probe; сетевой probe запускается через executor Home Assistant |
 | `hosts.py` | Единая нормализация DNS, IDNA, IPv4 и IPv6 для entity IDs и SSH aliases |
 | `sensor.py` | Состояние туннеля, активный/выбранный VPS, ошибки и per-VPS telemetry |
 | `button.py` | Ручная диагностика, перезапуск, подтверждение изменившегося host key |
