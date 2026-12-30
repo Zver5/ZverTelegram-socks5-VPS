@@ -3,7 +3,9 @@
 [![CI](https://github.com/Zver5/ZverTelegram-socks5-VPS/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/Zver5/ZverTelegram-socks5-VPS/actions/workflows/ci.yaml)
 [![Latest release](https://img.shields.io/github/v/release/Zver5/ZverTelegram-socks5-VPS)](https://github.com/Zver5/ZverTelegram-socks5-VPS/releases)
 
-**A Home Assistant custom integration for reliable SSH SOCKS5 access to Telegram through a primary VPS and ordered backups.**
+**ZverTelegram SOCKS5 VPS** is a Home Assistant custom integration that maintains a local SOCKS5 endpoint and automatically moves its SSH tunnel between a primary VPS and ordered backups when Telegram API connectivity is lost.
+
+It checks the complete route — SSH, SOCKS5, TLS, and an HTTPS request to Telegram API — distinguishing VPS reachability from actual Telegram connectivity through that server.
 
 **Version:** 0.5.1 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
 
@@ -53,40 +55,17 @@ The integration manages an SSH tunnel and checks more than SSH reachability: it 
 
 ### User traffic
 
-```mermaid
-flowchart LR
-    A["Client on HA host"] -->|"SOCKS5 TCP · 127.0.0.1:1081"| B["SSH -D · Home Assistant"]
-    B -->|"Encrypted SSH connection"| C["Active VPS"]
-    C -->|"TCP :443"| D["api.telegram.org"]
-```
+![User traffic path through the SSH SOCKS5 tunnel](docs/images/traffic-path.svg)
 
 A client connects to the local SOCKS5 endpoint. The Home Assistant SSH client forwards the connection to the active VPS, and the VPS opens the TCP connection to Telegram API. Use `socks5h://` where supported to resolve the destination hostname remotely.
 
 ### Health checks and failover
 
-```mermaid
-flowchart TD
-    A["Health-check cycle"] --> B["Check VPS servers"]
-    B --> C{"Is this the active VPS?"}
-    C -->|Yes| D["Persistent SSH SOCKS5 tunnel"]
-    C -->|No| E["Temporary SSH SOCKS5 tunnel"]
-    D --> F["Verify LISTEN socket owner"]
-    E --> F
-    F --> G["HTTPS/TLS to Telegram API"]
-    G --> H{"Is the active tunnel healthy?"}
-    H -->|Yes| I["Reset failure counter"]
-    H -->|No · 2 consecutive checks| J["Choose a verified backup"]
-    J --> K["Stop old SSH process"]
-    K --> L{"Confirmed stopped?"}
-    L -->|Yes| M["Start new tunnel"]
-    L -->|No| N["Abort switch<br/>preserve recovery record"]
-    M --> O["Verify new endpoint"]
-    O --> P["Publish state"]
-    I --> P
-    N --> P
-```
+![VPS health-check and failover flow](docs/images/failover-flow.svg)
 
-The active VPS is checked through the persistent SOCKS5 tunnel. Each non-active VPS is checked through a temporary SSH SOCKS5 tunnel; every temporary tunnel is closed after its check and does not modify the endpoint used by applications.
+The active VPS is checked through the persistent SOCKS5 tunnel. Each backup VPS is checked through a temporary tunnel that is closed after the probe and never changes the endpoint used by applications.
+
+See the [technical architecture guide](docs/architecture.md) for component responsibilities, process lifecycle, failover/failback, SSH host-key handling, and current design limitations.
 
 ## Requirements
 
