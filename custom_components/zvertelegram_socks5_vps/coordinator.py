@@ -1611,8 +1611,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 diagnostic = diagnose_internal_error(
                     "manual_diagnostics", f"{type(err).__name__}: {err}"
                 )
-                if not results:
-                    results = [
+                for index in range(len(results), len(self.servers)):
+                    host = self.servers[index]
+                    results.append(
                         {
                             "host": host,
                             "label": "Основной" if index == 0 else f"Резервный №{index}",
@@ -1625,23 +1626,22 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "suggestion": diagnostic["suggestion"],
                             "technical_detail": diagnostic["technical_detail"],
                         }
-                        for index, host in enumerate(self.servers)
-                    ]
+                    )
                 self._publish_manual_diagnostics(servers=list(results))
             finally:
                 duration_ms = round((time.perf_counter() - started) * 1000, 1)
                 current_state = self._manual_diagnostics.get("state")
                 if current_state == "running":
                     available = sum(bool(item.get("telegram")) for item in results)
-                    if results and available == len(results):
+                    if results and available == len(self.servers):
                         state = "success"
-                        summary = f"Все VPS доступны ({available}/{len(results)})."
+                        summary = f"Все VPS доступны ({available}/{len(self.servers)})."
                     elif available:
                         state = "partial"
-                        summary = f"Доступны не все VPS ({available}/{len(results)})."
+                        summary = f"Доступны не все VPS ({available}/{len(self.servers)})."
                     else:
                         state = "failed"
-                        summary = f"Нет доступных VPS (0/{len(results)})."
+                        summary = f"Нет доступных VPS (0/{len(self.servers)})."
                     self._publish_manual_diagnostics(
                         state=state,
                         summary=summary,
