@@ -1592,7 +1592,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 allowed_probe = await probe_tls("127.0.0.1", socks_port)
                 assert allowed_probe[0] is True, allowed_probe
                 blocked_local_probe = await asyncio.to_thread(
-                    coordinator_module._probe_telegram_via_socks,
+                    coordinator_module.probe._probe_telegram_via_socks,
                     "127.0.0.1",
                     socks_port,
                     "127.0.0.1",
@@ -1602,7 +1602,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 assert blocked_local_probe[0] is False
                 assert blocked_local_probe[1]
                 blocked_probe = await asyncio.to_thread(
-                    coordinator_module._probe_telegram_via_socks,
+                    coordinator_module.probe._probe_telegram_via_socks,
                     "127.0.0.1",
                     socks_port,
                     "api.telegram.org",
