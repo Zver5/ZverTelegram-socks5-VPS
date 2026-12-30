@@ -547,9 +547,8 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
         "last_recovery_duration_seconds": data.get(
             "last_recovery_duration_seconds"
         ),
+        "last_switch_reason": data.get("last_switch_reason"),
         "last_failover_reason": data.get("last_failover_reason"),
-        "last_failover_from": data.get("last_failover_from"),
-        "last_failover_to": data.get("last_failover_to"),
         "last_failover_at": data.get("last_failover_at"),
         "check_duration_ms": data.get("check_duration_ms"),
         "servers": server_rows,

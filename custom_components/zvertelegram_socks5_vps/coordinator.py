@@ -1507,6 +1507,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._last_recovery_duration_seconds = (
                     self._outage_tracker.last_outage_duration_seconds
                 )
+        elif not was_unavailable:
+            persistent_notification.async_dismiss(self.hass, recovered_id)
         if event == "outage":
             persistent_notification.async_dismiss(self.hass, recovered_id)
             reason = self._last_error or "Причина пока не определена."
@@ -2052,11 +2054,6 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             item.update(telemetry)
 
-        if statuses and statuses[0].get("telegram"):
-            persistent_notification.async_dismiss(
-                self.hass, f"{DOMAIN}_primary_vps_{self.entry.entry_id}"
-            )
-
         for item in statuses:
             _LOGGER.debug(
                 "VPS health %s (%s): SSH=%s Telegram=%s state=%s",
@@ -2268,11 +2265,30 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             active_index = self.servers.index(self._active_host)
             if self._active_process is not initial_active_process or active_row is None:
                 active_row = await self._check_active(self._active_host, active_index)
+                active_probe_at = datetime.now(UTC).isoformat()
+                self._last_probe_at = active_probe_at
+                telemetry = self._server_telemetry.setdefault(
+                    self._active_host, {}
+                )
+                telemetry["last_probe_at"] = active_probe_at
+                if active_row.get("telegram"):
+                    telemetry["last_success_at"] = active_probe_at
+                else:
+                    telemetry["last_failure_at"] = active_probe_at
+                    telemetry["last_failure_code"] = (
+                        active_row.get("error_code") or active_row.get("state")
+                    )
+                active_row.update(telemetry)
                 statuses[active_index] = active_row
         elif active_process_running and self._active_host:
             _LOGGER.error(
                 "Active SSH tunnel references VPS %s, which is no longer configured",
                 self._active_host,
+            )
+
+        if statuses and statuses[0].get("telegram"):
+            persistent_notification.async_dismiss(
+                self.hass, f"{DOMAIN}_primary_vps_{self.entry.entry_id}"
             )
 
         for item in statuses:
