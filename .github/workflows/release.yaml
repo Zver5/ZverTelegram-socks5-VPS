@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate tag and extract release notes
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -43,7 +43,7 @@ jobs:
           Path("release_notes.md").write_text(match.group(1).strip() + "\n")
           PY
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: ZverTelegram SOCKS5 VPS ${{ github.ref_name }}
           body_path: release_notes.md
