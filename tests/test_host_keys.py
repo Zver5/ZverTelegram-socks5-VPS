@@ -4,21 +4,38 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-HOST_KEYS_PATH = (
-    Path(__file__).parents[1]
-    / "custom_components"
-    / "zvertelegram_socks5_vps"
-    / "host_keys.py"
+ROOT = Path(__file__).parents[1]
+PACKAGE_PATH = ROOT / "custom_components" / "zvertelegram_socks5_vps"
+for package_name, package_path in (
+    ("custom_components", ROOT / "custom_components"),
+    ("custom_components.zvertelegram_socks5_vps", PACKAGE_PATH),
+):
+    package = types.ModuleType(package_name)
+    package.__path__ = [str(package_path)]  # type: ignore[attr-defined]
+    sys.modules[package_name] = package
+
+_HOSTS_SPEC = importlib.util.spec_from_file_location(
+    "custom_components.zvertelegram_socks5_vps.hosts", PACKAGE_PATH / "hosts.py"
 )
-_SPEC = importlib.util.spec_from_file_location("tunnel_host_keys", HOST_KEYS_PATH)
+assert _HOSTS_SPEC is not None and _HOSTS_SPEC.loader is not None
+_HOSTS_MODULE = importlib.util.module_from_spec(_HOSTS_SPEC)
+sys.modules[_HOSTS_SPEC.name] = _HOSTS_MODULE
+_HOSTS_SPEC.loader.exec_module(_HOSTS_MODULE)
+
+HOST_KEYS_PATH = PACKAGE_PATH / "host_keys.py"
+_SPEC = importlib.util.spec_from_file_location(
+    "custom_components.zvertelegram_socks5_vps.host_keys", HOST_KEYS_PATH
+)
 assert _SPEC is not None and _SPEC.loader is not None
 _HOST_KEYS = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _HOST_KEYS
+sys.modules["tunnel_host_keys"] = _HOST_KEYS
 _SPEC.loader.exec_module(_HOST_KEYS)
 
 HostKeyScanError = _HOST_KEYS.HostKeyScanError

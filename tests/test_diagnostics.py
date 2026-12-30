@@ -52,6 +52,8 @@ def test_valid_server_addresses(address: str) -> None:
         "",
         "192.0.2.1:22",
         "192.0.2.999",
+        "[192.0.2.15]",
+        "[vpn.example.net]",
         "ssh://192.0.2.1",
         "root@192.0.2.1",
         "vpn server.example",

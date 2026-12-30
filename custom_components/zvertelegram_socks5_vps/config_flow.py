@@ -32,6 +32,7 @@ from .diagnostics import (
     validate_server_address,
     validate_ssh_username,
 )
+from .hosts import normalize_host_identity
 
 
 def _schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
@@ -94,11 +95,7 @@ async def _validate_input(
 
     raw_servers = str(user_input.get(CONF_SERVERS, ""))
     servers = [line.strip() for line in raw_servers.splitlines() if line.strip()]
-    comparison_hosts = [
-        host[1:-1] if host.startswith("[") and host.endswith("]") else host
-        for host in servers
-    ]
-    normalized_hosts = [host.rstrip(".").casefold() for host in comparison_hosts]
+    normalized_hosts = [normalize_host_identity(host) for host in servers]
     if not servers:
         errors[CONF_SERVERS] = "no_servers"
     elif len(set(normalized_hosts)) != len(normalized_hosts):

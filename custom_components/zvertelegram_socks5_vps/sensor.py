@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import TunnelManagerCoordinator
+from .hosts import normalize_host_identity
 
 
 async def async_setup_entry(
@@ -41,40 +42,45 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-def _normalized_host(host: str) -> str:
-    """Normalize a configured host for stable entity identity."""
-    return host.rstrip(".").casefold()
-
-
 def _server_unique_id(entry_id: str, host: str) -> str:
     """Build a stable per-VPS unique ID independent of list position."""
-    digest = hashlib.sha256(_normalized_host(host).encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha256(normalize_host_identity(host).encode("utf-8")).hexdigest()[:16]
     return f"{entry_id}_server_{digest}"
 
 
 def _migrate_legacy_server_unique_ids(
     hass: HomeAssistant, entry: ConfigEntry, servers: list[str]
 ) -> None:
-    """Migrate index-based VPS sensors only when their original host is known."""
+    """Migrate index IDs and pre-canonical stable IDs when the original host is known."""
     registry = entity_registry.async_get(hass)
-    configured_hosts = {_normalized_host(host): host for host in servers}
+    configured_hosts = {normalize_host_identity(host): host for host in servers}
     legacy_prefix = f"{entry.entry_id}_server_"
 
     for registered in tuple(registry.entities.values()):
-        if registered.config_entry_id != entry.entry_id:
-            continue
-        if registered.platform != DOMAIN or not registered.unique_id.startswith(
-            legacy_prefix
+        if (
+            registered.config_entry_id != entry.entry_id
+            or registered.platform != DOMAIN
+            or not registered.unique_id.startswith(legacy_prefix)
+            or not registered.original_name
         ):
             continue
-        legacy_suffix = registered.unique_id.removeprefix(legacy_prefix)
-        if not legacy_suffix.isdecimal() or not registered.original_name:
-            continue
 
-        host = configured_hosts.get(_normalized_host(registered.original_name))
+        host = configured_hosts.get(normalize_host_identity(registered.original_name))
         if host is None:
             continue
+        legacy_host = registered.original_name.rstrip(".").casefold()
+        legacy_digest = hashlib.sha256(legacy_host.encode("utf-8")).hexdigest()[:16]
+        legacy_stable_id = f"{legacy_prefix}{legacy_digest}"
+        legacy_suffix = registered.unique_id.removeprefix(legacy_prefix)
+        if (
+            not legacy_suffix.isdecimal()
+            and registered.unique_id != legacy_stable_id
+        ):
+            continue
+
         stable_unique_id = _server_unique_id(entry.entry_id, host)
+        if registered.unique_id == stable_unique_id:
+            continue
         existing_entity_id = registry.async_get_entity_id(
             "sensor", DOMAIN, stable_unique_id
         )

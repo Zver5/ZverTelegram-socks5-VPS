@@ -32,8 +32,16 @@ def validate_server_address(value: str) -> bool:
     ):
         return False
 
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
+    bracketed = host.startswith("[") or host.endswith("]")
+    if bracketed:
+        if not (host.startswith("[") and host.endswith("]")):
+            return False
+        try:
+            return isinstance(
+                ipaddress.ip_address(host[1:-1]), ipaddress.IPv6Address
+            )
+        except ValueError:
+            return False
 
     try:
         ipaddress.ip_address(host)

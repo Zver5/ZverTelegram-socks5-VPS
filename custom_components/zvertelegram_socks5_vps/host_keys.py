@@ -14,6 +14,8 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .hosts import normalize_host_identity, normalize_ssh_host
+
 
 class HostKeyScanError(RuntimeError):
     """Raised when a fresh SSH host key cannot be scanned and fingerprinted."""
@@ -23,20 +25,9 @@ class HostKeyUpdateError(RuntimeError):
     """Raised when the dedicated known_hosts file cannot be safely updated."""
 
 
-def _normalise_host(host: str) -> str:
-    """Remove IPv6 display brackets and convert Unicode DNS names to IDNA."""
-    value = host.strip()
-    if value.startswith("[") and value.endswith("]"):
-        value = value[1:-1]
-    try:
-        return value.encode("idna").decode("ascii")
-    except UnicodeError:
-        return value
-
-
 def host_key_alias(host: str, port: int) -> str:
     """Return the OpenSSH known_hosts identity for the configured host and port."""
-    normalised = _normalise_host(host)
+    normalised = normalize_ssh_host(host)
     return normalised if port == 22 else f"[{normalised}]:{port}"
 
 
@@ -51,10 +42,11 @@ def is_host_key_changed_error(detail: str | None) -> bool:
 
 def parse_host_keyscan_output(output: str, host: str, port: int) -> list[str]:
     """Keep only valid key records returned for this exact configured endpoint."""
-    normalised = _normalise_host(host)
+    normalised = normalize_ssh_host(host)
     aliases = {
         host.strip().casefold(),
         normalised.casefold(),
+        normalize_host_identity(host).casefold(),
         host_key_alias(host, port).casefold(),
         f"[{normalised}]:{port}".casefold(),
         f"{normalised}:{port}".casefold(),
@@ -108,7 +100,7 @@ def scan_host_keys(host: str, port: int) -> tuple[list[str], list[str]]:
                 str(port),
                 "-t",
                 "ed25519,ecdsa,rsa",
-                _normalise_host(host),
+                normalize_ssh_host(host),
             ],
             check=False,
             capture_output=True,
