@@ -14,8 +14,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .entity_ids import host_key_button_unique_id
 from .coordinator import TunnelManagerCoordinator
+from .entity_ids import host_key_button_unique_id
 
 
 async def async_setup_entry(
