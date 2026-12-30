@@ -142,6 +142,7 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._server_telemetry = {}
     coordinator._outage_tracker = module.TunnelOutageTracker()
     coordinator._last_error_signature = None
+    coordinator._server_error_signatures = {}
     coordinator._last_error = None
     coordinator._manual_server = None
     coordinator._pending_host_keys = {}
@@ -518,6 +519,7 @@ def test_successful_active_probe_updates_global_last_success(
     coordinator.servers = ["primary.example"]
     coordinator._active_host = "primary.example"
     coordinator._active_process = types.SimpleNamespace(returncode=None, pid=123)
+    coordinator._prepare_known_hosts = AsyncMock()
     coordinator._check_active = AsyncMock(
         return_value={
             "host": "primary.example",
@@ -790,7 +792,7 @@ def test_dead_active_tunnel_uses_healthy_backup_if_same_vps_cannot_restart(
     )
     switch_attempts: list[str] = []
 
-    async def switch(host: str) -> bool:
+    async def switch(host: str, **_kwargs: object) -> bool:
         switch_attempts.append(host)
         if host == "primary.example":
             # Simulate both the first restart and restoration attempt failing.
@@ -859,7 +861,9 @@ def test_local_socks_port_conflict_does_not_trigger_vps_failover(
     coordinator._check_active = AsyncMock()
     switch_attempts: list[str] = []
 
-    async def fail_for_port_conflict(host: str) -> bool:
+    async def fail_for_port_conflict(
+        host: str, **_kwargs: object
+    ) -> bool:
         switch_attempts.append(host)
         coordinator._active_host = None
         coordinator._active_process = None
@@ -940,7 +944,7 @@ def test_automatic_failover_waits_for_threshold_then_switches_to_backup(
     coordinator._probe_server = AsyncMock(return_value=backup_healthy)
     switch_attempts: list[str] = []
 
-    async def switch(host: str) -> bool:
+    async def switch(host: str, **_kwargs: object) -> bool:
         switch_attempts.append(host)
         coordinator._active_host = host
         coordinator._active_process = types.SimpleNamespace(
@@ -1229,7 +1233,9 @@ def test_failed_failback_waits_for_a_new_stability_window(
     first_attempt_time = coordinator._primary_healthy_since
     asyncio.run(coordinator._async_update_data_locked())
 
-    coordinator._switch_to.assert_awaited_once_with("primary.example")
+    coordinator._switch_to.assert_awaited_once_with(
+        "primary.example", reason="primary_recovered"
+    )
     assert first_attempt_time is not None
     assert coordinator._primary_healthy_since >= first_attempt_time
     assert coordinator._active_host == "backup.example"
