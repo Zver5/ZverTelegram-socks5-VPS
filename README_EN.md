@@ -83,7 +83,7 @@ No Telegram Bot Token is required. The integration checks the API with a regular
 
 ### Home Assistant 2026.11 and newer — Marketplace
 
-The Marketplace is built into Home Assistant. You do not need to install HACS or another store component.
+The Marketplace is built into Home Assistant. You do not need to install HACS or another store component. See the [official Marketplace documentation](https://www.home-assistant.io/integrations/marketplace/).
 
 1. Open **Settings → Marketplace**.
 2. Select **Add from link** in the upper-right corner.
