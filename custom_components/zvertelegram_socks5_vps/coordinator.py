@@ -152,6 +152,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "servers": [],
         }
         self._operation_lock = asyncio.Lock()
+        # Serialize manual selections without blocking tunnel operations during
+        # their read-only temporary SSH health probes.
+        self._manual_switch_lock = asyncio.Lock()
         # Manual diagnostics use independent temporary SSH probes and must not
         # block tunnel control or periodic refreshes.
         self._manual_diagnostics_lock = asyncio.Lock()
@@ -1502,94 +1505,166 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if host not in self.servers:
             _LOGGER.warning("Manual VPS switch rejected: %s is not configured", host)
             return False
-        async with self._operation_lock:
-            if self._shutdown:
-                return False
-            # Remember the user's choice even if the VPS is temporarily unreachable.
-            # The selector must not silently jump back to Auto after a failed attempt.
-            self._manual_server = host
-            await self._async_save_preferences()
-            if (
-                host == self._active_host
-                and self._active_process is not None
-                and self._active_process.returncode is None
-            ):
-                switched = True
-                self._set_switch_state("idle")
-            else:
-                self._set_switch_state("checking", host)
-                probe = await self._probe_server(host, self.servers.index(host))
-                if not probe["telegram"]:
-                    self._set_switch_state(
-                        "error", host, str(probe.get("detail") or "Проверка VPS не пройдена.")
-                    )
-                    _LOGGER.warning(
-                        "Manual switch to VPS %s was not performed: %s (%s)",
-                        host,
-                        probe.get("detail"),
-                        probe.get("technical_detail"),
-                    )
-                    self._publish_notification(
-                        "manual_switch_failed",
-                        "Не удалось переключиться на выбранный VPS",
-                        f"VPS: `{host}`.\n\n"
-                        f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
-                        f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
-                        f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
-                        f"manual_switch_{self.entry.entry_id}",
-                        target_server=host,
-                        error_code=probe.get("error_code"),
-                        suggestion=probe.get("suggestion"),
-                    )
-                    switched = False
+
+        async with self._manual_switch_lock:
+            async with self._operation_lock:
+                if self._shutdown or host not in self.servers:
+                    return False
+                # Remember the user's choice even if the VPS is temporarily
+                # unreachable. The selector must not silently jump back to Auto.
+                self._manual_server = host
+                await self._async_save_preferences()
+                if (
+                    host == self._active_host
+                    and self._active_process is not None
+                    and self._active_process.returncode is None
+                ):
+                    switched = True
+                    self._set_switch_state("idle")
+                    needs_probe = False
+                    probe_index = self.servers.index(host)
                 else:
-                    switched = await self._switch_to(host, reason="manual")
+                    self._set_switch_state("checking", host)
+                    switched = False
+                    needs_probe = True
+                    probe_index = self.servers.index(host)
+
+            if needs_probe:
+                # The temporary SSH child is independent of the persistent tunnel.
+                # Do not hold the operation lock while waiting for network timeouts.
+                probe = await self._probe_server(
+                    host,
+                    probe_index,
+                    handle_host_key_mismatch=False,
+                )
+                async with self._operation_lock:
+                    if (
+                        self._shutdown
+                        or host not in self.servers
+                        or self._manual_server != host
+                    ):
+                        return False
+                    host_key_error = probe.get("_host_key_error")
+                    if host_key_error:
+                        await self._handle_host_key_mismatch(host, host_key_error)
+                    if not probe.get("telegram"):
+                        self._set_switch_state(
+                            "error",
+                            host,
+                            str(probe.get("detail") or "Проверка VPS не пройдена."),
+                        )
+                        _LOGGER.warning(
+                            "Manual switch to VPS %s was not performed: %s (%s)",
+                            host,
+                            probe.get("detail"),
+                            probe.get("technical_detail"),
+                        )
+                        self._publish_notification(
+                            "manual_switch_failed",
+                            "Не удалось переключиться на выбранный VPS",
+                            f"VPS: `{host}`.\n\n"
+                            f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
+                            f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
+                            f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
+                            f"manual_switch_{self.entry.entry_id}",
+                            target_server=host,
+                            error_code=probe.get("error_code"),
+                            suggestion=probe.get("suggestion"),
+                        )
+                        switched = False
+                    elif (
+                        host == self._active_host
+                        and self._active_process is not None
+                        and self._active_process.returncode is None
+                    ):
+                        switched = True
+                        self._set_switch_state("idle")
+                    else:
+                        switched = await self._switch_to(host, reason="manual")
+
         await self.async_request_refresh()
         return switched
 
     async def async_return_primary(self) -> bool:
         """Return to automatic mode and prefer the first configured VPS."""
-        if not self.servers:
-            return False
-        primary = self.servers[0]
-        async with self._operation_lock:
-            if self._shutdown:
+        async with self._manual_switch_lock:
+            if not self.servers:
                 return False
-            self._manual_server = None
-            await self._async_save_preferences()
-            if (
-                primary == self._active_host
-                and self._active_process is not None
-                and self._active_process.returncode is None
-            ):
-                switched = True
-                self._set_switch_state("idle")
-            else:
-                self._set_switch_state("checking", primary)
-                probe = await self._probe_server(primary, 0)
-                if probe["telegram"]:
-                    switched = await self._switch_to(primary, reason="manual")
+            primary = self.servers[0]
+            async with self._operation_lock:
+                if self._shutdown or not self.servers or self.servers[0] != primary:
+                    return False
+                self._manual_server = None
+                await self._async_save_preferences()
+                if (
+                    primary == self._active_host
+                    and self._active_process is not None
+                    and self._active_process.returncode is None
+                ):
+                    switched = True
+                    self._set_switch_state("idle")
+                    needs_probe = False
                 else:
-                    self._set_switch_state(
-                        "error", primary, str(probe.get("detail") or "Проверка основного VPS не пройдена.")
-                    )
-                    _LOGGER.warning(
-                        "Primary VPS %s is not healthy yet; automatic selection remains enabled",
-                        primary,
-                    )
-                    self._publish_notification(
-                        "primary_vps_unavailable",
-                        "Основной VPS пока недоступен",
-                        f"Основной VPS: `{primary}`.\n\n"
-                        f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
-                        f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
-                        f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
-                        f"primary_vps_{self.entry.entry_id}",
-                        target_server=primary,
-                        error_code=probe.get("error_code"),
-                        suggestion=probe.get("suggestion"),
-                    )
+                    self._set_switch_state("checking", primary)
                     switched = False
+                    needs_probe = True
+
+            if needs_probe:
+                probe = await self._probe_server(
+                    primary,
+                    0,
+                    handle_host_key_mismatch=False,
+                )
+                async with self._operation_lock:
+                    if (
+                        self._shutdown
+                        or not self.servers
+                        or self.servers[0] != primary
+                        or self._manual_server is not None
+                    ):
+                        return False
+                    host_key_error = probe.get("_host_key_error")
+                    if host_key_error:
+                        await self._handle_host_key_mismatch(primary, host_key_error)
+                    if probe.get("telegram"):
+                        if (
+                            primary == self._active_host
+                            and self._active_process is not None
+                            and self._active_process.returncode is None
+                        ):
+                            switched = True
+                            self._set_switch_state("idle")
+                        else:
+                            switched = await self._switch_to(
+                                primary, reason="manual"
+                            )
+                    else:
+                        self._set_switch_state(
+                            "error",
+                            primary,
+                            str(
+                                probe.get("detail")
+                                or "Проверка основного VPS не пройдена."
+                            ),
+                        )
+                        _LOGGER.warning(
+                            "Primary VPS %s is not healthy yet; automatic selection remains enabled",
+                            primary,
+                        )
+                        self._publish_notification(
+                            "primary_vps_unavailable",
+                            "Основной VPS пока недоступен",
+                            f"Основной VPS: `{primary}`.\n\n"
+                            f"Причина: {probe.get('detail') or 'Проверка VPS не пройдена.'}\n\n"
+                            f"Что проверить: {probe.get('suggestion') or 'Проверь журнал Home Assistant.'}\n\n"
+                            f"Техническая причина: `{probe.get('technical_detail') or 'нет данных'}`",
+                            f"primary_vps_{self.entry.entry_id}",
+                            target_server=primary,
+                            error_code=probe.get("error_code"),
+                            suggestion=probe.get("suggestion"),
+                        )
+                        switched = False
+
         await self.async_request_refresh()
         return switched
 
