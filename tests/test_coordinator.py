@@ -1285,6 +1285,12 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
     socks_port = free_port()
     while socks_port == ssh_port:
         socks_port = free_port()
+    target_port = free_port()
+    while target_port in {ssh_port, socks_port}:
+        target_port = free_port()
+    blocked_port = free_port()
+    while blocked_port in {ssh_port, socks_port, target_port}:
+        blocked_port = free_port()
     config_file.write_text(
         "\n".join(
             [
@@ -1298,12 +1304,13 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 "UsePAM no",
                 "PermitRootLogin no",
                 "PubkeyAuthentication yes",
+                "AuthenticationMethods publickey",
                 "StrictModes no",
                 f"AllowUsers {username}",
                 "AllowTcpForwarding local",
                 "AllowStreamLocalForwarding no",
                 "GatewayPorts no",
-                "PermitOpen 127.0.0.1:*",
+                f"PermitOpen 127.0.0.1:{target_port}",
                 "PermitTTY no",
                 "X11Forwarding no",
                 "AllowAgentForwarding no",
@@ -1352,7 +1359,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
         public_key = client_key.with_suffix(".pub").read_text(encoding="utf-8").strip()
         restricted_authorized_keys = tmp_path / "authorized_keys"
         restricted_authorized_keys.write_text(
-            f'restrict,port-forwarding,permitopen="127.0.0.1:*" {public_key}\n',
+            f'restrict,port-forwarding,permitopen="127.0.0.1:{target_port}" {public_key}\n',
             encoding="utf-8",
         )
         subprocess.run(
@@ -1556,10 +1563,10 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             tls_server = await asyncio.start_server(
                 tls_handler,
                 "127.0.0.1",
-                0,
+                target_port,
                 ssl=server_context,
             )
-            target_port = int(tls_server.sockets[0].getsockname()[1])
+            assert int(tls_server.sockets[0].getsockname()[1]) == target_port
 
             async def probe_tls(
                 proxy_host: str, proxy_port: int
@@ -1589,6 +1596,16 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 )
                 allowed_probe = await probe_tls("127.0.0.1", socks_port)
                 assert allowed_probe[0] is True, allowed_probe
+                blocked_local_probe = await asyncio.to_thread(
+                    coordinator_module._probe_telegram_via_socks,
+                    "127.0.0.1",
+                    socks_port,
+                    "127.0.0.1",
+                    blocked_port,
+                    client_context,
+                )
+                assert blocked_local_probe[0] is False
+                assert blocked_local_probe[1]
                 blocked_probe = await asyncio.to_thread(
                     coordinator_module._probe_telegram_via_socks,
                     "127.0.0.1",
