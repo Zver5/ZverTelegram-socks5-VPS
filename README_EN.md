@@ -177,7 +177,7 @@ The VPS switching sensor also exposes the last successful switch time, total suc
 **Buttons**
 - **Check all VPS without restarting the tunnel** runs separate temporary probes and leaves the active endpoint untouched. The button stores a `diagnostic_report` attribute with per-VPS priority, state, error code, SSH/Telegram reachability, and probe durations.
 - **Restart the SOCKS5 tunnel** restarts only the integration-managed SSH process. If there is no active process, it uses the saved manual preference, or the primary VPS if no manual preference exists.
-- **Confirm verified SSH host key** appears only after a host-key mismatch and requires an independent fingerprint check first.
+- **Confirm verified SSH host key** appears on first contact or after a host-key mismatch and requires an independent fingerprint check first.
 
 **VPS selection**
 - **Auto** enables automatic selection and restores primary-server priority.

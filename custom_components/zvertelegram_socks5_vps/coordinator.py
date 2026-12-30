@@ -1889,8 +1889,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             known_hosts = self.known_hosts
 
         # Temporary SSH probes may take several seconds per VPS. Keep them out of
-        # the shared operation lock, and isolate OpenSSH's TOFU writes from the
-        # persistent known_hosts file while manual switch/host-key actions proceed.
+        # the shared operation lock and isolate their known_hosts snapshot from
+        # concurrent trust updates during manual switch/host-key actions.
         with tempfile.TemporaryDirectory(
             prefix="zvertelegram-refresh-"
         ) as temp_dir:
