@@ -28,6 +28,39 @@ class ProbeRuntime(Protocol):
 
     hass: Any
 
+    async def _telegram_probe(self, host: str, port: int) -> tuple[bool, str]: ...
+
+    async def _start_forward(
+        self,
+        host: str,
+        bind_host: str,
+        port: int,
+        known_hosts_file: str | None = None,
+    ) -> asyncio.subprocess.Process: ...
+
+    async def _wait_for_listener(
+        self, process: asyncio.subprocess.Process, host: str, port: int
+    ) -> tuple[bool, str | None]: ...
+
+    async def _stop_process(
+        self, process: asyncio.subprocess.Process | None
+    ) -> None: ...
+
+    async def _forward_stderr_text(
+        self, process: asyncio.subprocess.Process
+    ) -> str: ...
+
+    async def _handle_host_key_mismatch(
+        self, host: str, detail: str | None
+    ) -> None: ...
+
+
+class ServerProbe:
+    """Run isolated SSH and Telegram checks without owning persistent tunnel state."""
+
+    def __init__(self, runtime: ProbeRuntime) -> None:
+        self.runtime = runtime
+
     async def _probe_telegram_with_retry(
         self,
         proxy_host: str,
@@ -216,4 +249,3 @@ class ProbeRuntime(Protocol):
             result["check_duration_ms"] = round(
                 (time.perf_counter() - started_at) * 1000, 1
             )
-
