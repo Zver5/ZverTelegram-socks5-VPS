@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import TunnelManagerCoordinator
+from .diagnostics import safe_server_diagnostic
 from .hosts import normalize_host_identity
 
 
@@ -188,7 +189,6 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "last_error": data.get("last_error"),
                 "last_error_code": data.get("last_error_code"),
                 "last_error_suggestion": data.get("last_error_suggestion"),
-                "last_error_detail": data.get("last_error_detail"),
                 "last_check": data.get("last_check"),
                 "telegram_probe_duration_ms": data.get("telegram_probe_duration_ms"),
                 "check_duration_ms": data.get("check_duration_ms"),
@@ -223,10 +223,15 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "last_error": data.get("last_error"),
                 "last_error_code": data.get("last_error_code"),
                 "last_error_suggestion": data.get("last_error_suggestion"),
-                "last_error_detail": data.get("last_error_detail"),
             }
         if self.sensor_type == "diagnostics":
             diagnostic = data.get("diagnostics", {})
+            current_host = diagnostic.get("current_host")
+            current_index = (
+                self.coordinator.servers.index(current_host) + 1
+                if current_host in self.coordinator.servers
+                else None
+            )
             return {
                 "summary": diagnostic.get("summary"),
                 "started_at": diagnostic.get("started_at"),
@@ -234,18 +239,20 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "duration_ms": diagnostic.get("duration_ms"),
                 "completed": diagnostic.get("completed", 0),
                 "total": diagnostic.get("total", len(self.coordinator.servers)),
-                "current_host": diagnostic.get("current_host"),
-                "servers": diagnostic.get("servers", []),
+                "current_vps": f"VPS {current_index}" if current_index else None,
+                "servers": [
+                    safe_server_diagnostic(item, index)
+                    for index, item in enumerate(diagnostic.get("servers", []))
+                ],
             }
         if self.sensor_type == "error":
             return {
                 "error_code": data.get("last_error_code"),
                 "what_to_check": data.get("last_error_suggestion"),
-                "technical_detail": data.get("last_error_detail"),
                 "active_server": data.get("active_server"),
                 "last_check": data.get("last_check"),
             }
         servers = data.get("servers", [])
         if self.index is None or self.index >= len(servers):
             return {}
-        return dict(servers[self.index])
+        return safe_server_diagnostic(servers[self.index], self.index)

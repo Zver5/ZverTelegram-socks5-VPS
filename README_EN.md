@@ -205,7 +205,9 @@ for f in /etc/ssh/ssh_host_*_key.pub; do
 done
 ```
 
-Before replacement, the integration scans the keys again and verifies that the fingerprints have not changed. Only its own `known_hosts` file is updated; the SSH app's `/data/.ssh/known_hosts` is not touched (it was called an add-on in older Home Assistant releases). If the original file exists, a backup is created before replacement.
+Before writing, the integration scans the keys again and verifies that the fingerprints have not changed. Only its own `known_hosts` file is updated; the SSH app's `/data/.ssh/known_hosts` is not touched. If the original file exists, a backup is created before replacement.
+
+Exported diagnostics redact VPS addresses, the SSH username, the private-key path, and raw SSH stderr. Sensors and diagnostic reports retain safe error codes, messages, and suggestions only.
 
 ### Process management
 
