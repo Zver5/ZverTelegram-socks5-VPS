@@ -1712,3 +1712,74 @@ def test_manual_diagnostics_does_not_hold_tunnel_operation_lock(
         assert known_hosts.read_text(encoding="utf-8") == "existing-host-key\\n"
 
     asyncio.run(exercise())
+
+
+def test_background_refresh_probes_standby_vps_outside_operation_lock(
+    coordinator_module: types.ModuleType, tmp_path: Path
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._operation_lock = asyncio.Lock()
+    coordinator._shutdown = False
+    coordinator.data = None
+    known_hosts = tmp_path / "known_hosts"
+    known_hosts.write_text("persistent-host-key\\n", encoding="utf-8")
+    coordinator.known_hosts = str(known_hosts)
+    coordinator._prepare_known_hosts = AsyncMock()
+
+    async def run_executor(function: object, *args: object) -> object:
+        return function(*args)  # type: ignore[operator]
+
+    coordinator.hass = types.SimpleNamespace(
+        async_add_executor_job=AsyncMock(side_effect=run_executor)
+    )
+    probe_started = asyncio.Event()
+    release_probe = asyncio.Event()
+    probe_paths: list[str] = []
+
+    async def probe(
+        host: str,
+        index: int,
+        *,
+        known_hosts_file: str | None = None,
+        handle_host_key_mismatch: bool = True,
+    ) -> dict[str, object]:
+        probe_paths.append(str(known_hosts_file))
+        assert host == "backup.example"
+        assert index == 1
+        assert handle_host_key_mismatch is False
+        probe_started.set()
+        await release_probe.wait()
+        return {
+            "host": host,
+            "label": "Резервный №1",
+            "priority": 2,
+            "ssh": True,
+            "telegram": True,
+            "state": "telegram_available",
+            "error_code": None,
+        }
+
+    coordinator._probe_server = AsyncMock(side_effect=probe)
+    coordinator._async_update_data_locked = AsyncMock(return_value={"ok": True})
+
+    async def exercise() -> None:
+        task = asyncio.create_task(coordinator._async_update_data())
+        await asyncio.wait_for(probe_started.wait(), timeout=2)
+
+        # A manual switch/restart can acquire the shared lock while a standby
+        # VPS probe is waiting for its SSH/TLS response.
+        await asyncio.wait_for(coordinator._operation_lock.acquire(), timeout=0.2)
+        coordinator._operation_lock.release()
+        release_probe.set()
+
+        result = await task
+        assert result == {"ok": True}
+        coordinator._async_update_data_locked.assert_awaited_once()
+        kwargs = coordinator._async_update_data_locked.await_args.kwargs
+        assert set(kwargs["prechecked_statuses"]) == {"backup.example"}
+        assert len(probe_paths) == 1
+        assert probe_paths[0] != str(known_hosts)
+        assert not Path(probe_paths[0]).exists()
+        assert known_hosts.read_text(encoding="utf-8") == "persistent-host-key\\n"
+
+    asyncio.run(exercise())

@@ -839,6 +839,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "technical_detail": None,
             "telegram_probe_duration_ms": None,
             "check_duration_ms": None,
+            "_host_key_error": None,
         }
         try:
             probe_port = _free_local_port()
@@ -853,6 +854,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not ready:
                 if handle_host_key_mismatch:
                     await self._handle_host_key_mismatch(host, error)
+                else:
+                    result["_host_key_error"] = error
                 result["state"] = "socks_failed"
                 diagnostic = diagnose_ssh_error(
                     error or "SSH SOCKS forwarding failed"
@@ -926,6 +929,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return result
         except (OSError, subprocess.SubprocessError) as err:
+            if not handle_host_key_mismatch:
+                result["_host_key_error"] = f"{type(err).__name__}: {err}"
             result["state"] = "socks_failed" if result["ssh"] else "ssh_unreachable"
             diagnostic = diagnose_ssh_error(f"{type(err).__name__}: {err}")
             result.update(
@@ -1857,25 +1862,102 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return restarted
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Serialize background checks with manual tunnel-control operations."""
+        """Probe standby VPSs outside the tunnel-operation critical section."""
         async with self._operation_lock:
-            return await self._async_update_data_locked()
+            if self._shutdown:
+                return self.data or {}
+            await self._prepare_known_hosts()
+            servers = tuple(self.servers)
+            active_host = self._active_host
+            active_process = self._active_process
+            known_hosts = self.known_hosts
 
-    async def _async_update_data_locked(self) -> dict[str, Any]:
-        """Refresh per-VPS status and apply failover/failback decisions."""
+        # Temporary SSH probes may take several seconds per VPS. Keep them out of
+        # the shared operation lock, and isolate OpenSSH's TOFU writes from the
+        # persistent known_hosts file while manual switch/host-key actions proceed.
+        with tempfile.TemporaryDirectory(
+            prefix="zvertelegram-refresh-"
+        ) as temp_dir:
+            diagnostic_known_hosts = str(Path(temp_dir) / "known_hosts")
+            await self.hass.async_add_executor_job(
+                shutil.copyfile, known_hosts, diagnostic_known_hosts
+            )
+            await self.hass.async_add_executor_job(
+                os.chmod, diagnostic_known_hosts, 0o600
+            )
+            probed_statuses: dict[str, dict[str, Any]] = {}
+            active_process_running = (
+                active_process is not None and active_process.returncode is None
+            )
+            for index, host in enumerate(servers):
+                if self._shutdown:
+                    break
+                if host == active_host and active_process_running:
+                    # The active listener is checked against its real process
+                    # after reacquiring the lock; don't probe it as a standby.
+                    continue
+                probed_statuses[host] = await self._probe_server(
+                    host,
+                    index,
+                    known_hosts_file=diagnostic_known_hosts,
+                    handle_host_key_mismatch=False,
+                )
+
+        async with self._operation_lock:
+            if self._shutdown:
+                return self.data or {}
+            if tuple(self.servers) != servers:
+                # The config changed while probes were in flight. Discard stale
+                # observations; the next scheduled refresh uses the new options.
+                return self.data or {}
+            return await self._async_update_data_locked(
+                prechecked_statuses=probed_statuses,
+            )
+
+    async def _async_update_data_locked(
+        self,
+        *,
+        prechecked_statuses: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Apply health observations and failover decisions while holding the lock."""
         await self._prepare_known_hosts()
         initial_active_process = self._active_process
         statuses: list[dict[str, Any]] = []
-        for index, host in enumerate(self.servers):
-            if (
-                host == self._active_host
-                and self._active_process is not None
-                and self._active_process.returncode is None
-            ):
-                status = await self._check_active(host, index)
-            else:
-                status = await self._probe_server(host, index)
-            statuses.append(status)
+        if prechecked_statuses is None:
+            # Kept for focused unit tests and internal callers that explicitly
+            # require a fully serialized refresh.
+            for index, host in enumerate(self.servers):
+                if (
+                    host == self._active_host
+                    and self._active_process is not None
+                    and self._active_process.returncode is None
+                ):
+                    status = await self._check_active(host, index)
+                else:
+                    status = await self._probe_server(host, index)
+                statuses.append(status)
+        else:
+            status_by_host = dict(prechecked_statuses)
+            for index, host in enumerate(self.servers):
+                process_is_active = (
+                    host == self._active_host
+                    and self._active_process is not None
+                    and self._active_process.returncode is None
+                )
+                if process_is_active:
+                    # Always verify the actual fixed SOCKS listener after any
+                    # manual operation that may have run during standby probes.
+                    status_by_host[host] = await self._check_active(host, index)
+                elif host not in status_by_host:
+                    # This host was active when the snapshot was taken but was
+                    # switched away during probing. Fill the missing observation.
+                    status_by_host[host] = await self._probe_server(host, index)
+            statuses = [status_by_host[host] for host in self.servers]
+
+        for item in statuses:
+            host_key_error = item.pop("_host_key_error", None)
+            if host_key_error:
+                await self._handle_host_key_mismatch(item["host"], host_key_error)
 
         for item in statuses:
             _LOGGER.debug(
