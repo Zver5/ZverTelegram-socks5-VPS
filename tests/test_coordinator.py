@@ -134,6 +134,17 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator.check_interval = 30
     coordinator._primary_healthy_since = 123.0
     coordinator._shutdown = False
+    coordinator._manual_diagnostics = {
+        "state": "idle",
+        "summary": "Проверка ещё не запускалась.",
+        "started_at": None,
+        "last_checked": None,
+        "duration_ms": None,
+        "completed": 0,
+        "total": len(coordinator.servers),
+        "current_host": None,
+        "servers": [],
+    }
     coordinator._switch_state = "idle"
     coordinator._switch_target = None
     coordinator._switch_detail = None
