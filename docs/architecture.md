@@ -60,10 +60,11 @@ SSH шифрует участок Home Assistant ↔ VPS. HTTPS/TLS защища
 | `select.py` | Ручной выбор VPS или автоматический режим |
 | `diagnostics.py` | Redacted support report |
 | `notifications.py` | Формирование событий и persistent notifications |
+| `retry.py` | Независимый exponential backoff запуска для каждого VPS |
 
 ### Coordinator
 
-`TunnelManagerCoordinator` — центральный объект состояния и оркестрации. Он хранит активный процесс, активный VPS, ручное предпочтение, счётчики ошибок, backoff, сведения о переключениях и pending host-key updates. Операции, меняющие постоянный туннель, сериализуются operation lock.
+`TunnelManagerCoordinator` — центральный объект состояния и оркестрации. Он хранит активный процесс, активный VPS, ручное предпочтение, счётчики ошибок, сведения о переключениях и pending host-key updates. Политика повторных запусков вынесена в небольшой независимый `ServerStartBackoff` (`retry.py`), который хранит отдельные retry windows для каждого VPS. Операции, меняющие постоянный туннель, сериализуются operation lock.
 
 ### Процессы
 
@@ -90,7 +91,7 @@ Diagnostics redacts список VPS и путь к приватному клю�
 
 ## 7. Известные архитектурные ограничения и направления развития
 
-1. **Большой coordinator.** `coordinator.py` содержит 2 066 строк и объединяет orchestration, process lifecycle, probing, host-key state, retry/backoff, notification policy и state projection. Это главный кандидат на постепенное разделение по ответственности.
+1. **Большой coordinator.** `coordinator.py` остаётся крупным orchestration-модулем: process lifecycle, probing, host-key state, failover/failback и state publication. Retry/backoff уже выделен в `retry.py`; следующие кандидаты — read-only probe service и state/notification projection. Выделять их нужно постепенно, не размножая владельцев постоянного SSH endpoint и operation lock.
 2. **Индексная привязка ряда сущностей.** Per-VPS sensor IDs стабильны по hostname, но создание/имена сущностей и confirmation buttons всё ещё частично используют индекс списка. При перестановке VPS важно отдельно проверить сохранение entity identity и соответствие подтверждения правильному host.
 3. **Синхронные операции в async-контуре.** В `process.py` чтение `/proc`, ожидание завершения процесса и часть файловых операций синхронные. Нужно проверить каждый call site: часть уже выполняется через executor, поэтому переносить методы без анализа нельзя. Следующий шаг — измерить оставшиеся прямые вызовы и вынести только реально блокирующие операции, сохранив строгую сериализацию и безопасные проверки PID.
 4. **Границы ответственности coordinator.** \`coordinator.py\` одновременно содержит процессный lifecycle, SSH probing, host-key flow, retry policy, failover/failback и публикацию состояния. Выделение сервисов стоит делать постепенно, начиная с read-only probe и state/policy logic; operation lock и владение постоянным endpoint должны оставаться едиными и явно определёнными.
