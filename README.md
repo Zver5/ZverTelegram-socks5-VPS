@@ -3,7 +3,9 @@
 [![CI](https://github.com/Zver5/ZverTelegram-socks5-VPS/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/Zver5/ZverTelegram-socks5-VPS/actions/workflows/ci.yaml)
 [![Последний релиз](https://img.shields.io/github/v/release/Zver5/ZverTelegram-socks5-VPS)](https://github.com/Zver5/ZverTelegram-socks5-VPS/releases)
 
-**Пользовательская интеграция Home Assistant для надёжного SSH SOCKS5-доступа к Telegram через основной и резервные VPS.**
+**ZverTelegram SOCKS5 VPS** — пользовательская интеграция Home Assistant, которая поддерживает постоянный локальный SOCKS5 endpoint и автоматически переключает SSH-туннель между основным и резервными VPS при потере доступа к Telegram API.
+
+Интеграция проверяет весь сетевой маршрут — SSH, SOCKS5, TLS и HTTPS-запрос к Telegram API. Это позволяет отличать доступность самого VPS от фактической доступности Telegram через него.
 
 **Версия:** 0.5.1 · **Домен:** `zvertelegram_socks5_vps` · [История изменений](CHANGELOG.md)
 
@@ -57,13 +59,13 @@
 
 Клиент подключается к локальному SOCKS5 endpoint. SSH-клиент Home Assistant передаёт соединение на активный VPS, а VPS устанавливает TCP-соединение с Telegram API. SSH защищает канал HA ↔ VPS, HTTPS/TLS — соединение с Telegram API. Для удалённого разрешения DNS используй `socks5h://`, если приложение поддерживает эту схему.
 
-Клиент подключается к локальному SOCKS5 endpoint. SSH-клиент Home Assistant передаёт соединение на активный VPS, а VPS устанавливает TCP-соединение с Telegram API. Для удалённого разрешения DNS используй `socks5h://`, если приложение поддерживает эту схему.
+Клиент подключается к локальному SOCKS5 endpoint. SSH-клиент Home Assistant передаёт соединение на активный VPS, а VPS устанавливает TCP-соединение с Telegram API. SSH защищает канал HA ↔ VPS, HTTPS/TLS — соединение с Telegram API. Для удалённого разрешения DNS используй `socks5h://`, если приложение поддерживает эту схему.
 
 ### Проверка и переключение
 
 ![Схема проверки состояния и безопасного переключения VPS](docs/images/failover-flow.svg)
 
-Активный VPS проверяется через постоянный SOCKS5-туннель; для остальных VPS создаются временные проверочные туннели. Каждый временный туннель закрывается после проверки и не меняет endpoint, используемый приложениями.
+Активный VPS проверяется через постоянный SOCKS5-туннель. Для каждого резервного VPS создаётся временный проверочный туннель: он закрывается после проверки и не влияет на endpoint, которым пользуются приложения.
 
 Подробное описание компонентов, жизненного цикла SSH-процессов, failover/failback и направлений развития — в [техническом описании архитектуры](docs/architecture.md).
 
