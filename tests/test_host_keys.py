@@ -260,3 +260,19 @@ def test_replace_host_keys_refuses_non_regular_file(
             22,
             ["192.0.2.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA=="],
         )
+
+
+
+def test_ensure_known_hosts_file_refuses_hard_link(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "outside"
+    target.write_text("do not modify", encoding="utf-8")
+    known_hosts = tmp_path / "known_hosts"
+    known_hosts.hardlink_to(target)
+
+    with pytest.raises(HostKeyUpdateError, match="hard links"):
+        ensure_known_hosts_file(known_hosts)
+
+    assert target.read_text(encoding="utf-8") == "do not modify"
+    assert target.stat().st_mode & 0o777 != 0o600

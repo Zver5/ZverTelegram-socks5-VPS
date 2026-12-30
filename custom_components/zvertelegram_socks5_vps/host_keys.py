@@ -170,9 +170,14 @@ def ensure_known_hosts_file(known_hosts_path: str | Path) -> None:
         flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | nofollow
         descriptor = os.open(path, flags, 0o600)
         try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
                 raise HostKeyUpdateError(
                     "The integration known_hosts path is not a regular file"
+                )
+            if info.st_nlink != 1:
+                raise HostKeyUpdateError(
+                    "The integration known_hosts file must not have hard links"
                 )
             os.fchmod(descriptor, 0o600)
         finally:
@@ -240,9 +245,14 @@ def replace_host_keys(
 
         if source_fd is not None:
             try:
-                if not stat.S_ISREG(os.fstat(source_fd).st_mode):
+                info = os.fstat(source_fd)
+                if not stat.S_ISREG(info.st_mode):
                     raise HostKeyUpdateError(
                         "The integration known_hosts path is not a regular file"
+                    )
+                if info.st_nlink != 1:
+                    raise HostKeyUpdateError(
+                        "The integration known_hosts file must not have hard links"
                     )
                 source = os.fdopen(source_fd, "rb")
                 source_fd = -1
