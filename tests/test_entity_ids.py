@@ -49,3 +49,18 @@ def test_host_key_button_id_normalizes_dns_case_and_trailing_dot() -> None:
     assert host_key_button_unique_id("entry", "VPS-A.EXAMPLE.") == (
         host_key_button_unique_id("entry", "vps-a.example")
     )
+
+
+def test_cleanup_preserves_pending_ids_and_removes_only_stale_confirmations() -> None:
+    active_id = host_key_button_unique_id("entry", "vps-a.example")
+    stale_id = host_key_button_unique_id("entry", "vps-b.example")
+    legacy_id = "entry_button_confirm_host_key_2"
+    unrelated_id = "entry_button_restart_tunnel"
+
+    obsolete = MODULE.obsolete_host_key_button_unique_ids(
+        "entry",
+        [active_id, stale_id, legacy_id, unrelated_id],
+        ["vps-a.example"],
+    )
+
+    assert obsolete == {stale_id, legacy_id}
