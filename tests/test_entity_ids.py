@@ -3,18 +3,35 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
-MODULE_PATH = (
-    ROOT
-    / "custom_components"
-    / "zvertelegram_socks5_vps"
-    / "entity_ids.py"
+PACKAGE_PATH = ROOT / "custom_components" / "zvertelegram_socks5_vps"
+for package_name, package_path in (
+    ("custom_components", ROOT / "custom_components"),
+    ("custom_components.zvertelegram_socks5_vps", PACKAGE_PATH),
+):
+    package = types.ModuleType(package_name)
+    package.__path__ = [str(package_path)]  # type: ignore[attr-defined]
+    sys.modules[package_name] = package
+
+HOSTS_SPEC = importlib.util.spec_from_file_location(
+    "custom_components.zvertelegram_socks5_vps.hosts", PACKAGE_PATH / "hosts.py"
 )
-SPEC = importlib.util.spec_from_file_location("zvertelegram_entity_ids", MODULE_PATH)
+assert HOSTS_SPEC is not None and HOSTS_SPEC.loader is not None
+HOSTS_MODULE = importlib.util.module_from_spec(HOSTS_SPEC)
+sys.modules[HOSTS_SPEC.name] = HOSTS_MODULE
+HOSTS_SPEC.loader.exec_module(HOSTS_MODULE)
+
+MODULE_PATH = PACKAGE_PATH / "entity_ids.py"
+SPEC = importlib.util.spec_from_file_location(
+    "custom_components.zvertelegram_socks5_vps.entity_ids", MODULE_PATH
+)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 host_key_button_unique_id = MODULE.host_key_button_unique_id
@@ -48,6 +65,18 @@ def test_host_key_button_ids_are_distinct_per_host() -> None:
 def test_host_key_button_id_normalizes_dns_case_and_trailing_dot() -> None:
     assert host_key_button_unique_id("entry", "VPS-A.EXAMPLE.") == (
         host_key_button_unique_id("entry", "vps-a.example")
+    )
+
+
+def test_host_key_button_id_normalizes_unicode_and_punycode() -> None:
+    assert host_key_button_unique_id("entry", "сервер.рф") == (
+        host_key_button_unique_id("entry", "xn--b1afb6bcb.xn--p1ai")
+    )
+
+
+def test_host_key_button_id_normalizes_ipv6_compression() -> None:
+    assert host_key_button_unique_id("entry", "2001:0db8:0:0::15") == (
+        host_key_button_unique_id("entry", "[2001:db8::15]")
     )
 
 
