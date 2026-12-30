@@ -153,6 +153,9 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._last_error_info = None
     coordinator._start_backoff = module.ServerStartBackoff()
     coordinator.check_interval = 30
+    coordinator.socks_host = "127.0.0.1"
+    coordinator.socks_port = 1081
+    coordinator.ssh_port = 22
     coordinator._primary_healthy_since = 123.0
     coordinator._shutdown = False
     coordinator._manual_diagnostics = {
