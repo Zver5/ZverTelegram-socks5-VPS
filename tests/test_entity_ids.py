@@ -21,10 +21,21 @@ host_key_button_unique_id = MODULE.host_key_button_unique_id
 
 
 def test_host_key_button_id_is_independent_of_server_order() -> None:
-    first = host_key_button_unique_id("entry", "vps-a.example")
-    after_reorder = host_key_button_unique_id("entry", "vps-a.example")
+    servers_before = ["vps-a.example", "vps-b.example", "vps-c.example"]
+    servers_after = ["vps-c.example", "vps-a.example", "vps-b.example"]
 
-    assert first == after_reorder
+    ids_before = {
+        host: host_key_button_unique_id("entry", host) for host in servers_before
+    }
+    ids_after = {
+        host: host_key_button_unique_id("entry", host) for host in servers_after
+    }
+
+    assert servers_before != servers_after
+    assert ids_before == ids_after
+    assert [ids_before[host] for host in servers_before] != [
+        ids_after[host] for host in servers_after
+    ]
 
 
 def test_host_key_button_ids_are_distinct_per_host() -> None:
