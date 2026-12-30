@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 
 
 def host_key_button_unique_id(entry_id: str, host: str) -> str:
@@ -11,7 +12,6 @@ def host_key_button_unique_id(entry_id: str, host: str) -> str:
     digest = hashlib.sha256(normalized_host.encode("utf-8")).hexdigest()[:16]
     return f"{entry_id}_button_confirm_host_key_{digest}"
 
-from collections.abc import Iterable
 
 
 def obsolete_host_key_button_unique_ids(
