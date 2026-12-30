@@ -2,30 +2,43 @@
 
 from __future__ import annotations
 
+import asyncio
+import importlib
 import importlib.util
+import json
 import subprocess
 import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-DIAGNOSTICS_PATH = (
-    Path(__file__).parents[1]
-    / "custom_components"
-    / "zvertelegram_socks5_vps"
-    / "diagnostics.py"
+ROOT = Path(__file__).parents[1]
+PACKAGE_PATH = ROOT / "custom_components" / "zvertelegram_socks5_vps"
+for package_name, package_path in (
+    ("custom_components", ROOT / "custom_components"),
+    ("custom_components.zvertelegram_socks5_vps", PACKAGE_PATH),
+):
+    package = types.ModuleType(package_name)
+    package.__path__ = [str(package_path)]  # type: ignore[attr-defined]
+    sys.modules[package_name] = package
+
+DIAGNOSTICS_PATH = PACKAGE_PATH / "diagnostics.py"
+_SPEC = importlib.util.spec_from_file_location(
+    "custom_components.zvertelegram_socks5_vps.diagnostics", DIAGNOSTICS_PATH
 )
-_SPEC = importlib.util.spec_from_file_location("tunnel_diagnostics", DIAGNOSTICS_PATH)
 assert _SPEC is not None and _SPEC.loader is not None
 _DIAGNOSTICS = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _DIAGNOSTICS
+sys.modules["tunnel_diagnostics"] = _DIAGNOSTICS
 _SPEC.loader.exec_module(_DIAGNOSTICS)
 
 diagnose_ssh_error = _DIAGNOSTICS.diagnose_ssh_error
 diagnose_internal_error = _DIAGNOSTICS.diagnose_internal_error
 diagnose_telegram_error = _DIAGNOSTICS.diagnose_telegram_error
 format_error = _DIAGNOSTICS.format_error
+safe_server_diagnostic = _DIAGNOSTICS.safe_server_diagnostic
 validate_private_key_file = _DIAGNOSTICS.validate_private_key_file
 validate_server_address = _DIAGNOSTICS.validate_server_address
 validate_ssh_username = _DIAGNOSTICS.validate_ssh_username
@@ -180,6 +193,125 @@ def test_unknown_first_contact_host_key_requires_explicit_verification() -> None
     assert result["code"] == "ssh_host_key_unverified"
     assert "не подтверждён" in result["message"]
     assert "независимой консоли" in result["suggestion"]
+
+
+def test_safe_server_diagnostic_omits_host_and_raw_ssh_details() -> None:
+    raw_detail = (
+        "root@203.0.113.8: Permission denied; "
+        "Identity file /config/ssh/id_ed25519"
+    )
+    result = safe_server_diagnostic(
+        {
+            "host": "203.0.113.8",
+            "priority": 1,
+            "state": "ssh_auth_failed",
+            "ssh": False,
+            "telegram": False,
+            "error_code": "ssh_auth_failed",
+            "detail": "SSH authentication failed.",
+            "suggestion": "Check the SSH key and authorized_keys.",
+            "technical_detail": raw_detail,
+            "host_key_fingerprints": ["SHA256:private-test-fingerprint"],
+        },
+        0,
+    )
+    serialized = json.dumps(result)
+
+    assert result["label"] == "VPS 1"
+    assert result["detail"] == "SSH authentication failed."
+    assert "203.0.113.8" not in serialized
+    assert "root@" not in serialized
+    assert "/config/ssh" not in serialized
+    assert "private-test-fingerprint" not in serialized
+    assert raw_detail not in serialized
+
+
+def test_config_entry_diagnostics_redacts_credentials_and_raw_runtime_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    homeassistant = types.ModuleType("homeassistant")
+    homeassistant.__path__ = []  # type: ignore[attr-defined]
+    components = types.ModuleType("homeassistant.components")
+    components.__path__ = []  # type: ignore[attr-defined]
+    diagnostics_component = types.ModuleType("homeassistant.components.diagnostics")
+
+    def redact(data: dict[str, object], keys: set[str]) -> dict[str, object]:
+        return {
+            key: "[redacted]" if key in keys else value
+            for key, value in data.items()
+        }
+
+    diagnostics_component.async_redact_data = redact
+    monkeypatch.setitem(sys.modules, "homeassistant", homeassistant)
+    monkeypatch.setitem(sys.modules, "homeassistant.components", components)
+    monkeypatch.setitem(
+        sys.modules, "homeassistant.components.diagnostics", diagnostics_component
+    )
+
+    const_module = importlib.import_module(
+        "custom_components.zvertelegram_socks5_vps.const"
+    )
+    host = "203.0.113.8"
+    private_key_path = "/config/ssh/id_ed25519"
+    raw_detail = f"root@{host}: Permission denied; Identity file {private_key_path}"
+    coordinator = SimpleNamespace(
+        servers=[host],
+        _active_host=host,
+        data={
+            "status": "disconnected",
+            "active_server": host,
+            "tunnel_running": False,
+            "telegram_available": False,
+            "manual_server_preference": None,
+            "switch_state": "idle",
+            "last_error": "SSH authentication failed.",
+            "last_error_code": "ssh_auth_failed",
+            "last_error_suggestion": "Check the SSH key.",
+            "last_check": "2026-12-31T00:00:00+00:00",
+            "check_duration_ms": 10,
+            "servers": [
+                {
+                    "host": host,
+                    "priority": 1,
+                    "state": "ssh_auth_failed",
+                    "ssh": False,
+                    "telegram": False,
+                    "error_code": "ssh_auth_failed",
+                    "detail": "SSH authentication failed.",
+                    "suggestion": "Check the SSH key.",
+                    "technical_detail": raw_detail,
+                    "host_key_fingerprints": ["SHA256:private-test-fingerprint"],
+                }
+            ],
+        },
+    )
+    entry = SimpleNamespace(
+        entry_id="diagnostics-test",
+        data={
+            const_module.CONF_PRIVATE_KEY: private_key_path,
+            const_module.CONF_SERVERS: [host],
+            const_module.CONF_USERNAME: "root",
+        },
+        options={},
+    )
+    hass = SimpleNamespace(
+        data={const_module.DOMAIN: {entry.entry_id: coordinator}}
+    )
+
+    report = asyncio.run(
+        _DIAGNOSTICS.async_get_config_entry_diagnostics(hass, entry)
+    )
+    serialized = json.dumps(report)
+
+    assert report["config"][const_module.CONF_PRIVATE_KEY] == "[redacted]"
+    assert report["config"][const_module.CONF_SERVERS] == "[redacted]"
+    assert report["config"][const_module.CONF_USERNAME] == "[redacted]"
+    assert report["runtime"]["active_vps"] == "VPS 1"
+    assert "203.0.113.8" not in serialized
+    assert "root@" not in serialized
+    assert private_key_path not in serialized
+    assert raw_detail not in serialized
+    assert "private-test-fingerprint" not in serialized
 
 
 def test_private_key_format_error_is_specific() -> None:

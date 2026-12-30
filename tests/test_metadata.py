@@ -291,6 +291,14 @@ def test_host_key_confirmation_is_explicit_and_scoped_to_integration_file() -> N
     assert "is_host_key_unknown_error" in host_keys
     assert "is_host_key_verification_error" in host_keys
 
+def test_sensor_attributes_do_not_expose_raw_ssh_stderr() -> None:
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    assert "safe_server_diagnostic" in sensor
+    assert 'data.get("last_error_detail")' not in sensor
+    assert 'data.get("technical_detail")' not in sensor
+    assert '"current_host": diagnostic.get("current_host")' not in sensor
+
+
 def test_brand_icon_is_present() -> None:
     # Home Assistant uses icon.png for both themes when no dark override exists.
     assert (INTEGRATION / "brand" / "icon.png").is_file()

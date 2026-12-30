@@ -24,6 +24,25 @@ def _result(
     }
 
 
+def safe_server_diagnostic(item: dict[str, Any], index: int) -> dict[str, Any]:
+    """Build an allowlisted server row without hostnames or raw SSH stderr."""
+    return {
+        "label": f"VPS {index + 1}",
+        "priority": item.get("priority"),
+        "state": item.get("state"),
+        "ssh": item.get("ssh"),
+        "telegram": item.get("telegram"),
+        "error_code": item.get("error_code"),
+        "detail": item.get("detail"),
+        "suggestion": item.get("suggestion"),
+        "telegram_probe_duration_ms": item.get("telegram_probe_duration_ms"),
+        "check_duration_ms": item.get("check_duration_ms"),
+        "start_failures": item.get("start_failures"),
+        "start_retry_in_seconds": item.get("start_retry_in_seconds"),
+        "host_key_update_pending": item.get("host_key_update_pending"),
+    }
+
+
 def validate_server_address(value: str) -> bool:
     """Return whether value is a plain IP address or DNS hostname."""
     host = str(value).strip()
@@ -463,13 +482,13 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
     """Return a privacy-conscious support report for Home Assistant diagnostics."""
     from homeassistant.components.diagnostics import async_redact_data
 
-    from .const import CONF_PRIVATE_KEY, CONF_SERVERS, DOMAIN
+    from .const import CONF_PRIVATE_KEY, CONF_SERVERS, CONF_USERNAME, DOMAIN
 
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     options = {**entry.data, **entry.options}
     report: dict[str, Any] = {
         "config": async_redact_data(
-            options, {CONF_PRIVATE_KEY, CONF_SERVERS}
+            options, {CONF_PRIVATE_KEY, CONF_SERVERS, CONF_USERNAME}
         ),
         "runtime": None,
     }
@@ -479,21 +498,22 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
     data = coordinator.data or {}
     server_rows = []
     for index, item in enumerate(data.get("servers", [])):
+        safe_item = safe_server_diagnostic(item, index)
         server_rows.append(
             {
-                "label": f"VPS {index + 1}",
-                "priority": item.get("priority"),
-                "state": item.get("state"),
-                "ssh": item.get("ssh"),
-                "telegram": item.get("telegram"),
-                "error_code": item.get("error_code"),
-                "message": item.get("detail"),
-                "suggestion": item.get("suggestion"),
-                "telegram_probe_duration_ms": item.get("telegram_probe_duration_ms"),
-                "check_duration_ms": item.get("check_duration_ms"),
-                "start_failures": item.get("start_failures"),
-                "start_retry_in_seconds": item.get("start_retry_in_seconds"),
-                "host_key_update_pending": item.get("host_key_update_pending"),
+                "label": safe_item["label"],
+                "priority": safe_item["priority"],
+                "state": safe_item["state"],
+                "ssh": safe_item["ssh"],
+                "telegram": safe_item["telegram"],
+                "error_code": safe_item["error_code"],
+                "message": safe_item["detail"],
+                "suggestion": safe_item["suggestion"],
+                "telegram_probe_duration_ms": safe_item["telegram_probe_duration_ms"],
+                "check_duration_ms": safe_item["check_duration_ms"],
+                "start_failures": safe_item["start_failures"],
+                "start_retry_in_seconds": safe_item["start_retry_in_seconds"],
+                "host_key_update_pending": safe_item["host_key_update_pending"],
             }
         )
 
