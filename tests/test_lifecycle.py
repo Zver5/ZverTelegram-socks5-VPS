@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+# Ruff sorts pytest inconsistently with this test-only Home Assistant stub setup.
+# ruff: noqa: I001
+
 import asyncio
 import importlib.util
 import sys
