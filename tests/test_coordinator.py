@@ -130,8 +130,10 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._last_switch = None
     coordinator._consecutive_failures = 3
     coordinator._last_error_info = None
-    coordinator._server_start_failures = {}
-    coordinator._server_start_retry_after = {}
+    coordinator._start_backoff = module.ServerStartBackoff()
+    # Keep legacy assertions readable while exercising the extracted policy.
+    coordinator._server_start_failures = coordinator._start_backoff._failures
+    coordinator._server_start_retry_after = coordinator._start_backoff._retry_after
     coordinator.check_interval = 30
     coordinator._primary_healthy_since = 123.0
     coordinator._shutdown = False

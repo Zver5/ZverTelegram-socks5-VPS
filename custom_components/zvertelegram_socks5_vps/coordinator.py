@@ -55,6 +55,7 @@ from .process import (
     read_process_identity,
     terminate_managed_process,
 )
+from .retry import ServerStartBackoff
 
 _LOGGER = logging.getLogger(__name__)
 TELEGRAM_HOST = "api.telegram.org"
@@ -252,8 +253,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._active_process: asyncio.subprocess.Process | None = None
         self._consecutive_failures = 0
-        self._server_start_failures: dict[str, int] = {}
-        self._server_start_retry_after: dict[str, float] = {}
+        self._start_backoff = ServerStartBackoff()
         self._primary_healthy_since: float | None = None
         self._failover_count = 0
         self._last_switch: str | None = None
@@ -429,11 +429,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _start_retry_remaining(self, host: str, now: float | None = None) -> int:
         """Return the rounded-up automatic retry delay for one VPS."""
-        retry_after = self._server_start_retry_after.get(host)
-        if retry_after is None:
-            return 0
-        remaining = retry_after - (time.monotonic() if now is None else now)
-        return max(0, int(remaining + 0.999))
+        return self._start_backoff.remaining(host, now)
 
     def _record_start_failure(self, host: str) -> None:
         """Back off repeated automatic starts without masking local port conflicts."""
@@ -442,12 +438,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # This endpoint is local and shared by every VPS; retrying another
             # remote host cannot free a port owned by an unrelated process.
             return
-        failures = self._server_start_failures.get(host, 0) + 1
-        self._server_start_failures[host] = failures
-        base_delay = max(15, self.check_interval)
-        multiplier = 2 ** min(failures - 1, 10)
-        delay = min(base_delay * multiplier, START_RETRY_MAX_SECONDS)
-        self._server_start_retry_after[host] = time.monotonic() + delay
+        failures, delay = self._start_backoff.record_failure(
+            host,
+            base_delay=max(15, self.check_interval),
+            max_delay=START_RETRY_MAX_SECONDS,
+        )
         _LOGGER.warning(
             "Automatic tunnel start for VPS %s failed %s time(s); retry in %s seconds",
             host,
@@ -457,8 +452,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _clear_start_failure(self, host: str) -> None:
         """Reset a VPS start backoff only after its persistent tunnel starts."""
-        self._server_start_failures.pop(host, None)
-        self._server_start_retry_after.pop(host, None)
+        self._start_backoff.clear(host)
 
     @property
     def manual_server(self) -> str | None:

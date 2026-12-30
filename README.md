@@ -3,19 +3,21 @@
 [![CI](https://github.com/Zver5/ZverTelegram-socks5-VPS/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/Zver5/ZverTelegram-socks5-VPS/actions/workflows/ci.yaml)
 [![Последний релиз](https://img.shields.io/github/v/release/Zver5/ZverTelegram-socks5-VPS)](https://github.com/Zver5/ZverTelegram-socks5-VPS/releases)
 
-**Пользовательская интеграция Home Assistant для надёжного SSH SOCKS5-доступа к Telegram через основной и резервные VPS.**
+**ZverTelegram SOCKS5 VPS** — пользовательская интеграция Home Assistant, которая поддерживает постоянный локальный SOCKS5 endpoint и автоматически переключает SSH-туннель между основным и резервными VPS при потере доступа к Telegram API.
 
-**Версия:** 0.5.1 · **Домен:** `zvertelegram_socks5_vps` · [История изменений](CHANGELOG.md)
+Интеграция проверяет весь маршрут до `api.telegram.org` — SSH, SOCKS5, TLS и HTTPS. Поэтому она отличает доступность SSH-сервера от фактической доступности Telegram API через этот VPS.
 
-Интеграция управляет SSH-туннелем и проверяет не только доступность SSH: через SOCKS5 выполняется HTTPS/TLS-запрос к `api.telegram.org`. При сбое активного VPS выбирается следующий сервер, прошедший полную проверку.
+**Версия:** 0.5.2 · **Домен:** `zvertelegram_socks5_vps` · [История изменений](CHANGELOG.md)
 
 | Параметр | Значение |
 |---|---|
-| Версия | `0.5.1` |
+| Версия | `0.5.2` |
 | Домен Home Assistant | `zvertelegram_socks5_vps` |
 | Локальный endpoint | `127.0.0.1:1081` по умолчанию |
 | Транспорт | SSH dynamic forwarding / SOCKS5 / TCP |
-| Документация | [История изменений](CHANGELOG.md) · [English](README_EN.md) |
+| Документация | [Архитектура](docs/architecture.md) · [История изменений](CHANGELOG.md) · [English](README_EN.md) |
+
+[![Открыть репозиторий в Marketplace Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Zver5&repository=ZverTelegram-socks5-VPS&category=integration)
 
 > Это отдельная интеграция с новым доменом. Перенос записей конфигурации со старого домена не поддерживается.
 
@@ -53,40 +55,17 @@
 
 ### Путь пользовательского трафика
 
-```mermaid
-flowchart LR
-    A["Клиент на хосте HA"] -->|"SOCKS5 TCP · 127.0.0.1:1081"| B["SSH -D · Home Assistant"]
-    B -->|"Зашифрованное SSH-соединение"| C["Активный VPS"]
-    C -->|"TCP :443"| D["api.telegram.org"]
-```
+![Схема пользовательского трафика через SSH SOCKS5](docs/images/traffic-path.svg)
 
-Клиент подключается к локальному SOCKS5 endpoint. SSH-клиент Home Assistant передаёт соединение на активный VPS, а VPS устанавливает TCP-соединение с Telegram API. Для удалённого разрешения DNS используй `socks5h://`, если приложение поддерживает эту схему.
+Клиент подключается к локальному SOCKS5 endpoint. SSH-клиент Home Assistant передаёт TCP-соединение через активный VPS к Telegram API. SSH шифрует участок HA ↔ VPS, HTTPS/TLS защищает соединение с Telegram. Для удалённого разрешения DNS используй `socks5h://`, если приложение поддерживает эту схему.
 
 ### Проверка и переключение
 
-```mermaid
-flowchart TD
-    A["Цикл проверки"] --> B["Проверить VPS"]
-    B --> C{"Это активный VPS?"}
-    C -->|Да| D["Постоянный SSH SOCKS5-туннель"]
-    C -->|Нет| E["Временный SSH SOCKS5-туннель"]
-    D --> F["Проверить владельца LISTEN-сокета"]
-    E --> F
-    F --> G["HTTPS/TLS к Telegram API"]
-    G --> H{"Активный туннель исправен?"}
-    H -->|Да| I["Сбросить счётчик ошибок"]
-    H -->|Нет · 2 проверки подряд| J["Выбрать проверенный резерв"]
-    J --> K["Остановить старый SSH"]
-    K --> L{"Остановка подтверждена?"}
-    L -->|Да| M["Запустить новый туннель"]
-    L -->|Нет| N["Отменить переключение<br/>сохранить recovery-запись"]
-    M --> O["Проверить новый endpoint"]
-    O --> P["Опубликовать состояние"]
-    I --> P
-    N --> P
-```
+![Схема проверки состояния и безопасного переключения VPS](docs/images/failover-flow.svg)
 
-Активный VPS проверяется через постоянный SOCKS5-туннель; для остальных VPS создаются временные проверочные туннели. Каждый временный туннель закрывается после проверки и не меняет endpoint, используемый приложениями.
+Активный VPS проверяется через постоянный SOCKS5-туннель. Для каждого резервного VPS создаётся временный проверочный туннель, который закрывается после проверки и не меняет endpoint, используемый приложениями.
+
+Подробности о компонентах, жизненном цикле SSH-процессов, failover/failback и известных ограничениях приведены в [техническом описании архитектуры](docs/architecture.md).
 
 ## Требования
 
@@ -102,11 +81,28 @@ Telegram Bot Token не требуется: интеграция проверя�
 
 ## Установка
 
-### HACS
+### Home Assistant 2026.11 и новее — Marketplace
 
-1. Открой HACS → **Интеграции**.
-2. Добавь `https://github.com/Zver5/ZverTelegram-socks5-VPS` как пользовательский репозиторий категории **Integration**.
-3. Найди **ZverTelegram SOCKS5 VPS**, установи интеграцию и перезапусти Home Assistant.
+Marketplace уже встроен в Home Assistant: отдельно устанавливать HACS или другой компонент магазина не нужно. См. [официальную документацию Marketplace](https://www.home-assistant.io/integrations/marketplace/).
+
+1. Открой **Настройки → Marketplace**.
+2. Нажми **Add from link** в правом верхнем углу.
+3. Вставь `https://github.com/Zver5/ZverTelegram-socks5-VPS` и добавь репозиторий. Для добавления пользовательского репозитория Marketplace попросит подключить GitHub; нужен доступ к публичным данным.
+4. Найди **ZverTelegram SOCKS5 VPS**, открой страницу проекта и нажми **Install**.
+5. После установки открой интеграцию в **Настройки → Устройства и службы** и заверши настройку. При первой установке интеграция с config flow обычно загружается без перезапуска; если Home Assistant покажет Repair с требованием перезапуска, выполни его.
+
+Файл `hacs.json` в корне репозитория намеренно сохранён под историческим именем: Marketplace использует его для описания проекта. Это не означает, что нужно устанавливать старую интеграцию HACS.
+
+Если проект появится в общем каталоге Marketplace, добавлять его по ссылке вручную не потребуется — достаточно найти его через поиск.
+
+### Home Assistant 2026.10 и старее — HACS
+
+В старых версиях Home Assistant используется прежний HACS:
+
+1. Открой HACS → **Integrations**.
+2. Открой меню с тремя точками → **Custom repositories**.
+3. Добавь `https://github.com/Zver5/ZverTelegram-socks5-VPS` и выбери тип **Integration**.
+4. Найди **ZverTelegram SOCKS5 VPS**, установи его и перезапусти Home Assistant.
 
 ### Вручную
 
@@ -206,7 +202,7 @@ for f in /etc/ssh/ssh_host_*_key.pub; do
 done
 ```
 
-Перед заменой интеграция повторно сканирует ключи и проверяет, что fingerprint не изменился. Обновляется только её собственный `known_hosts`; файл SSH add-on `/data/.ssh/known_hosts` не затрагивается. Если исходный файл существует, перед заменой создаётся резервная копия.
+Перед заменой интеграция повторно сканирует ключи и проверяет, что fingerprint не изменился. Обновляется только её собственный `known_hosts`; файл `/data/.ssh/known_hosts` отдельного SSH-приложения (в старых версиях Home Assistant — add-on) не затрагивается. Если исходный файл существует, перед заменой создаётся резервная копия.
 
 ### Управление процессами
 

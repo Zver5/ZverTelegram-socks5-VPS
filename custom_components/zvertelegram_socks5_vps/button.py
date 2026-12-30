@@ -15,6 +15,10 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import TunnelManagerCoordinator
+from .entity_ids import (
+    host_key_button_unique_id,
+    obsolete_host_key_button_unique_ids,
+)
 
 
 async def async_setup_entry(
@@ -24,26 +28,30 @@ async def async_setup_entry(
 ) -> None:
     """Create the restart control and expose key confirmation only when needed."""
     coordinator: TunnelManagerCoordinator = hass.data[DOMAIN][entry.entry_id]
-
+    pending_hosts = {
+        host for host in coordinator.servers if coordinator.has_pending_host_key(host)
+    }
     registry = entity_registry.async_get(hass)
-    for registered in list(registry.entities.values()):
-        if registered.config_entry_id != entry.entry_id:
-            continue
+    entry_entities = [
+        registered
+        for registered in registry.entities.values()
+        if registered.config_entry_id == entry.entry_id
+    ]
+    stale_confirmation_ids = obsolete_host_key_button_unique_ids(
+        entry.entry_id,
+        (registered.unique_id for registered in entry_entities),
+        pending_hosts,
+    )
+    for registered in entry_entities:
         unique_id = registered.unique_id
         obsolete = (
             unique_id == f"{entry.entry_id}_button_check_now"
             or unique_id == f"{entry.entry_id}_button_return_primary"
             or unique_id.startswith(f"{entry.entry_id}_button_switch_server_")
         )
-        stale_confirmation = (
-            unique_id.startswith(f"{entry.entry_id}_button_confirm_host_key_")
-            and not any(
-                coordinator.has_pending_host_key(host)
-                and unique_id.endswith(f"_{index + 1}")
-                for index, host in enumerate(coordinator.servers)
-            )
-        )
-        if obsolete or stale_confirmation:
+        # Keep active stable IDs so custom entity_ids and history survive reloads.
+        # Remove legacy index-based IDs and confirmations that are no longer pending.
+        if obsolete or unique_id in stale_confirmation_ids:
             registry.async_remove(registered.entity_id)
 
     async_add_entities([
@@ -91,8 +99,10 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
         self._last_result: str | None = None
         self._last_report: str | None = None
         self._last_checked: str | None = None
-        suffix = f"_{index + 1}" if index is not None else ""
-        self._attr_unique_id = f"{entry.entry_id}_button_{button_type}{suffix}"
+        if button_type == "confirm_host_key" and host is not None:
+            self._attr_unique_id = host_key_button_unique_id(entry.entry_id, host)
+        else:
+            self._attr_unique_id = f"{entry.entry_id}_button_{button_type}"
         self._attr_translation_key = button_type
         if host is not None:
             self._attr_translation_placeholders = {
