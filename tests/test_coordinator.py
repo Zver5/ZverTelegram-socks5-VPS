@@ -1085,20 +1085,18 @@ def test_temporary_probe_rejects_listener_not_owned_by_its_ssh_process(
     coordinator._wait_for_listener = AsyncMock(return_value=(True, None))
     coordinator._handle_host_key_mismatch = AsyncMock()
     coordinator._stop_process = AsyncMock()
+    coordinator._telegram_probe = AsyncMock(return_value=(True, "HTTP/1.1 200 OK"))
     probe_module = sys.modules[coordinator_module.ServerProbe.__module__]
-    telegram_probe = Mock()
     monkeypatch.setattr(probe_module, "_free_local_port", lambda: 12345)
     monkeypatch.setattr(probe_module, "process_owns_listener", lambda *_args: False)
     monkeypatch.setattr(probe_module, "find_listener_processes", lambda *_args: [
         {"pid": 999, "command": "foreign-proxy"}
     ])
-    monkeypatch.setattr(probe_module, "_probe_telegram_via_socks", telegram_probe)
-
     result = asyncio.run(coordinator._probe_server("backup.example", 1))
 
     assert result["error_code"] == "socks_port_in_use"
     assert result["telegram"] is False
-    telegram_probe.assert_not_called()
+    coordinator._telegram_probe.assert_not_awaited()
     coordinator._stop_process.assert_awaited_once_with(process)
 
 
@@ -1659,7 +1657,7 @@ def test_telegram_probe_retries_transient_socks_startup_failure(
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
     probe = coordinator_module.ServerProbe(coordinator)
-    probe._telegram_probe = AsyncMock(
+    coordinator._telegram_probe = AsyncMock(
         side_effect=[
             ConnectionError("SOCKS5 peer closed during method negotiation"),
             (True, "SOCKS5 echo verified"),
@@ -1669,7 +1667,7 @@ def test_telegram_probe_retries_transient_socks_startup_failure(
     result = asyncio.run(probe._probe_telegram_with_retry("127.0.0.1", 1081))
 
     assert result == (True, "SOCKS5 echo verified")
-    assert probe._telegram_probe.await_count == 2
+    assert coordinator._telegram_probe.await_count == 2
 
 
 def test_telegram_probe_does_not_retry_permanent_tls_failure(
@@ -1684,7 +1682,7 @@ def test_telegram_probe_does_not_retry_permanent_tls_failure(
     result = asyncio.run(probe._probe_telegram_with_retry("127.0.0.1", 1081))
 
     assert result == (False, "TLS certificate verification failed")
-    probe._telegram_probe.assert_awaited_once()
+    coordinator._telegram_probe.assert_awaited_once()
 
 
 
