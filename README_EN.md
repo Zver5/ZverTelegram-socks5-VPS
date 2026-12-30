@@ -100,8 +100,9 @@ If the project becomes available in the public Marketplace catalog, you can find
 Older Home Assistant releases use the previous HACS workflow:
 
 1. Open HACS → **Integrations**.
-2. Use its menu to add `https://github.com/Zver5/ZverTelegram-socks5-VPS` as a custom repository of type **Integration**.
-3. Find **ZverTelegram SOCKS5 VPS**, install it, and restart Home Assistant.
+2. Open the three-dot menu → **Custom repositories**.
+3. Add `https://github.com/Zver5/ZverTelegram-socks5-VPS` and select **Integration** as the type.
+4. Find **ZverTelegram SOCKS5 VPS**, install it, and restart Home Assistant.
 
 ### Manual
 
