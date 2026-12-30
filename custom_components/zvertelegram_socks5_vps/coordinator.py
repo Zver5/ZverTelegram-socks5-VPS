@@ -1935,7 +1935,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         for item in statuses:
-            item["start_failures"] = self._server_start_failures.get(item["host"], 0)
+            item["start_failures"] = self._start_backoff.failure_count(item["host"])
             item["start_retry_in_seconds"] = self._start_retry_remaining(item["host"])
             pending = self._pending_host_keys.get(item["host"])
             item["host_key_update_pending"] = pending is not None
