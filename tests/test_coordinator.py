@@ -494,6 +494,45 @@ def test_return_primary_probe_does_not_hold_tunnel_operation_lock(
     coordinator.async_request_refresh.assert_awaited_once()
 
 
+def test_shutdown_waits_for_temporary_manual_probe_cleanup(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._async_save_preferences = AsyncMock()
+    coordinator.async_request_refresh = AsyncMock()
+    coordinator._switch_to = AsyncMock(return_value=True)
+    coordinator._stop_active = AsyncMock()
+    probe_started = asyncio.Event()
+    release_probe = asyncio.Event()
+
+    async def slow_probe(*_args: object, **_kwargs: object) -> dict[str, object]:
+        probe_started.set()
+        await release_probe.wait()
+        return {"telegram": True, "_host_key_error": None}
+
+    coordinator._probe_server = AsyncMock(side_effect=slow_probe)
+
+    async def exercise() -> None:
+        switch_task = asyncio.create_task(
+            coordinator.async_switch_to("backup.example")
+        )
+        await asyncio.wait_for(probe_started.wait(), timeout=1)
+        shutdown_task = asyncio.create_task(coordinator.async_shutdown())
+        await asyncio.sleep(0)
+        assert coordinator._shutdown is True
+        assert shutdown_task.done() is False
+
+        release_probe.set()
+        assert await switch_task is False
+        await shutdown_task
+
+    asyncio.run(exercise())
+
+    coordinator._stop_active.assert_awaited_once()
+    coordinator._probe_server.assert_awaited_once()
+    assert coordinator._manual_switch_lock.locked() is False
+
+
 def test_automatic_switch_respects_retry_cooldown_but_manual_switch_bypasses_it(
     coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
