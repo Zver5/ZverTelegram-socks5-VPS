@@ -202,7 +202,7 @@ for f in /etc/ssh/ssh_host_*_key.pub; do
 done
 ```
 
-Before replacement, the integration scans the keys again and verifies that the fingerprints have not changed. Only its own `known_hosts` file is updated; the `known_hosts` file of a separate SSH app/service is not touched. If the original file exists, a backup is created before replacement.
+Before replacement, the integration scans the keys again and verifies that the fingerprints have not changed. Only its own `known_hosts` file is updated; the SSH app's `/data/.ssh/known_hosts` is not touched (it was called an add-on in older Home Assistant releases). If the original file exists, a backup is created before replacement.
 
 ### Process management
 
