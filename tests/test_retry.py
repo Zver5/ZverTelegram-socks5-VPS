@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-
 ROOT = Path(__file__).parents[1]
 MODULE_PATH = ROOT / "custom_components" / "zvertelegram_socks5_vps" / "retry.py"
 SPEC = importlib.util.spec_from_file_location("zvertelegram_retry", MODULE_PATH)
