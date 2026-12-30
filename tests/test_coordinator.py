@@ -1793,7 +1793,7 @@ def test_socks5_connect_reply_header_is_validated(
     reply: bytes,
     expected_valid: bool,
 ) -> None:
-    valid, _error = coordinator_module._validate_socks5_connect_reply(reply)
+    valid, _error = coordinator_module.probe._validate_socks5_connect_reply(reply)
     assert valid is expected_valid
 
 
@@ -1817,7 +1817,7 @@ def test_http_probe_requires_a_complete_valid_status_line(
     response: bytes,
     expected: str | None,
 ) -> None:
-    assert coordinator_module._parse_http_status_line(response) == expected
+    assert coordinator_module.probe._parse_http_status_line(response) == expected
 
 @pytest.mark.parametrize(
     ("reason", "expected_failovers"),
