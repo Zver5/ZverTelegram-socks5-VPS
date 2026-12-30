@@ -50,7 +50,6 @@ from .host_keys import (
     scan_host_keys,
 )
 from .notifications import TunnelOutageTracker
-from .server_probe import ServerProbe
 from .process import (
     find_listener_processes,
     process_identity_matches,
@@ -59,6 +58,7 @@ from .process import (
     terminate_managed_process,
 )
 from .retry import ServerStartBackoff
+from .server_probe import ServerProbe
 
 _LOGGER = logging.getLogger(__name__)
 FAILOVER_FAILURES = 2
