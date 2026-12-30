@@ -268,6 +268,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._forward_stderr_tasks: dict[int, asyncio.Task[None]] = {}
         self._forward_stderr_buffers: dict[int, bytearray] = {}
         self._shutdown = False
+        self._manual_diagnostics: dict[str, Any] = {
+            "state": "idle",
+            "summary": "Проверка ещё не запускалась.",
+            "started_at": None,
+            "last_checked": None,
+            "duration_ms": None,
+            "completed": 0,
+            "total": len(self.servers),
+            "current_host": None,
+            "servers": [],
+        }
         self._operation_lock = asyncio.Lock()
         self._outage_tracker = TunnelOutageTracker(threshold_seconds=600)
         # Candidate host keys stay in memory until a user verifies the fingerprints
@@ -1532,46 +1543,116 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.async_request_refresh()
         return recovered
 
+    def _publish_manual_diagnostics(self, **updates: Any) -> None:
+        """Publish manual diagnostic progress and results to Home Assistant."""
+        self._manual_diagnostics = {**self._manual_diagnostics, **updates}
+        if self.data is not None:
+            self.async_set_updated_data(
+                {**self.data, "diagnostics": dict(self._manual_diagnostics)}
+            )
+
     async def async_run_diagnostics(self) -> list[dict[str, Any]]:
         """Probe every configured VPS without changing the active tunnel."""
         async with self._operation_lock:
             if self._shutdown:
                 return []
+
+            started = time.perf_counter()
+            results: list[dict[str, Any]] = []
+            self._publish_manual_diagnostics(
+                state="running",
+                summary="Проверка VPS выполняется.",
+                started_at=datetime.now().astimezone().isoformat(),
+                last_checked=None,
+                duration_ms=None,
+                completed=0,
+                total=len(self.servers),
+                current_host=self.servers[0] if self.servers else None,
+                servers=[],
+            )
             try:
                 await self._prepare_known_hosts()
-            except Exception as err:  # noqa: BLE001 - report setup failures to the user
-                _LOGGER.exception("Could not prepare known_hosts for on-demand diagnostics")
-                diagnostic = diagnose_internal_error(
-                    "known_hosts", f"{type(err).__name__}: {err}"
+                for index, host in enumerate(self.servers):
+                    self._publish_manual_diagnostics(
+                        current_host=host,
+                        completed=index,
+                    )
+                    # _probe_server uses a temporary loopback port and always stops
+                    # only its own SSH child. The fixed SOCKS endpoint stays untouched.
+                    result = await self._probe_server(host, index)
+                    results.append(result)
+                    self._publish_manual_diagnostics(
+                        completed=index + 1,
+                        current_host=(
+                            self.servers[index + 1]
+                            if index + 1 < len(self.servers)
+                            else None
+                        ),
+                        servers=list(results),
+                    )
+                    _LOGGER.info(
+                        "On-demand diagnostic VPS %s (%s): state=%s ssh=%s telegram=%s",
+                        index + 1,
+                        host,
+                        result.get("state"),
+                        result.get("ssh"),
+                        result.get("telegram"),
+                    )
+            except asyncio.CancelledError:
+                self._publish_manual_diagnostics(
+                    state="cancelled",
+                    summary="Проверка отменена.",
+                    current_host=None,
+                    servers=list(results),
                 )
-                return [
-                    {
-                        "host": host,
-                        "label": "Основной" if index == 0 else f"Резервный №{index}",
-                        "priority": index + 1,
-                        "ssh": False,
-                        "telegram": False,
-                        "state": diagnostic["code"],
-                        "detail": diagnostic["message"],
-                        "error_code": diagnostic["code"],
-                        "suggestion": diagnostic["suggestion"],
-                        "technical_detail": diagnostic["technical_detail"],
-                    }
-                    for index, host in enumerate(self.servers)
-                ]
-            results: list[dict[str, Any]] = []
-            for index, host in enumerate(self.servers):
-                # _probe_server uses a temporary loopback port and always stops only
-                # its own SSH child. The fixed SOCKS endpoint remains untouched.
-                result = await self._probe_server(host, index)
-                results.append(result)
-                _LOGGER.info(
-                    "On-demand diagnostic VPS %s (%s): state=%s ssh=%s telegram=%s",
-                    index + 1,
-                    host,
-                    result.get("state"),
-                    result.get("ssh"),
-                    result.get("telegram"),
+                raise
+            except Exception as err:  # noqa: BLE001 - expose unexpected probe failures
+                _LOGGER.exception("Manual VPS diagnostics failed")
+                diagnostic = diagnose_internal_error(
+                    "manual_diagnostics", f"{type(err).__name__}: {err}"
+                )
+                if not results:
+                    results = [
+                        {
+                            "host": host,
+                            "label": "Основной" if index == 0 else f"Резервный №{index}",
+                            "priority": index + 1,
+                            "ssh": False,
+                            "telegram": False,
+                            "state": diagnostic["code"],
+                            "detail": diagnostic["message"],
+                            "error_code": diagnostic["code"],
+                            "suggestion": diagnostic["suggestion"],
+                            "technical_detail": diagnostic["technical_detail"],
+                        }
+                        for index, host in enumerate(self.servers)
+                    ]
+                self._publish_manual_diagnostics(servers=list(results))
+            finally:
+                duration_ms = round((time.perf_counter() - started) * 1000, 1)
+                current_state = self._manual_diagnostics.get("state")
+                if current_state == "running":
+                    available = sum(bool(item.get("telegram")) for item in results)
+                    if results and available == len(results):
+                        state = "success"
+                        summary = f"Все VPS доступны ({available}/{len(results)})."
+                    elif available:
+                        state = "partial"
+                        summary = f"Доступны не все VPS ({available}/{len(results)})."
+                    else:
+                        state = "failed"
+                        summary = f"Нет доступных VPS (0/{len(results)})."
+                    self._publish_manual_diagnostics(
+                        state=state,
+                        summary=summary,
+                    )
+                self._publish_manual_diagnostics(
+                    last_checked=datetime.now().astimezone().isoformat(),
+                    duration_ms=duration_ms,
+                    completed=len(results),
+                    total=len(self.servers),
+                    current_host=None,
+                    servers=list(results),
                 )
             return results
 
@@ -2020,6 +2101,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sum(float(item.get("check_duration_ms") or 0) for item in statuses), 1
             ),
             "servers": statuses,
+            "diagnostics": dict(self._manual_diagnostics),
         }
         _LOGGER.debug(
             "Tunnel status=%s active_vps=%s telegram=%s socks=%s:%s",

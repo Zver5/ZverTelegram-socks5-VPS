@@ -32,6 +32,7 @@ async def async_setup_entry(
         TunnelManagerSensor(coordinator, entry, "switch"),
         TunnelManagerSensor(coordinator, entry, "telegram"),
         TunnelManagerSensor(coordinator, entry, "error"),
+        TunnelManagerSensor(coordinator, entry, "diagnostics"),
     ]
     entities.extend(
         TunnelManagerSensor(coordinator, entry, "server", index=index)
@@ -122,6 +123,7 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "selected": "mdi:server",
                 "switch": "mdi:swap-horizontal",
                 "error": "mdi:alert-circle-outline",
+                "diagnostics": "mdi:stethoscope",
                 "server": "mdi:server",
             }[sensor_type]
         # Keep every integration sensor grouped under the same Home Assistant device.
@@ -148,6 +150,8 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             return "available" if data.get("telegram_available") else "unavailable"
         if self.sensor_type == "error":
             return str(data.get("last_error") or "none")
+        if self.sensor_type == "diagnostics":
+            return str(data.get("diagnostics", {}).get("state", "idle"))
         servers = data.get("servers", [])
         if self.index is None or self.index >= len(servers):
             return "unknown"
@@ -214,6 +218,18 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "last_error_code": data.get("last_error_code"),
                 "last_error_suggestion": data.get("last_error_suggestion"),
                 "last_error_detail": data.get("last_error_detail"),
+            }
+        if self.sensor_type == "diagnostics":
+            diagnostic = data.get("diagnostics", {})
+            return {
+                "summary": diagnostic.get("summary"),
+                "started_at": diagnostic.get("started_at"),
+                "last_checked": diagnostic.get("last_checked"),
+                "duration_ms": diagnostic.get("duration_ms"),
+                "completed": diagnostic.get("completed", 0),
+                "total": diagnostic.get("total", len(self.coordinator.servers)),
+                "current_host": diagnostic.get("current_host"),
+                "servers": diagnostic.get("servers", []),
             }
         if self.sensor_type == "error":
             return {

@@ -517,6 +517,43 @@
           "restoring": "Restoring previous VPS",
           "error": "Switch failed"
         }
+      },
+      "diagnostics": {
+        "name": "VPS diagnostics",
+        "state_attributes": {
+          "summary": {
+            "name": "Diagnostic summary"
+          },
+          "started_at": {
+            "name": "Started at"
+          },
+          "last_checked": {
+            "name": "Last checked"
+          },
+          "duration_ms": {
+            "name": "Duration (ms)"
+          },
+          "completed": {
+            "name": "VPS checked"
+          },
+          "total": {
+            "name": "Total VPS"
+          },
+          "current_host": {
+            "name": "Currently checking VPS"
+          },
+          "servers": {
+            "name": "Per-VPS results"
+          }
+        },
+        "state": {
+          "idle": "Not run",
+          "running": "Running",
+          "success": "All VPS available",
+          "partial": "Some VPS unavailable",
+          "failed": "Check failed",
+          "cancelled": "Cancelled"
+        }
       }
     },
     "button": {
