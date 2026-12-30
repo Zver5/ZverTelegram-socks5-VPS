@@ -100,8 +100,9 @@ Marketplace уже встроен в Home Assistant: отдельно устан
 В старых версиях Home Assistant используется прежний HACS:
 
 1. Открой HACS → **Integrations**.
-2. Через меню добавь репозиторий `https://github.com/Zver5/ZverTelegram-socks5-VPS` как пользовательский репозиторий типа **Integration**.
-3. Найди **ZverTelegram SOCKS5 VPS**, установи его и перезапусти Home Assistant.
+2. Открой меню с тремя точками → **Custom repositories**.
+3. Добавь `https://github.com/Zver5/ZverTelegram-socks5-VPS` и выбери тип **Integration**.
+4. Найди **ZverTelegram SOCKS5 VPS**, установи его и перезапусти Home Assistant.
 
 ### Вручную
 
