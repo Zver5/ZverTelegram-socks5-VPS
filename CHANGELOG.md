@@ -1,5 +1,23 @@
 # История изменений
 
+## 0.6.1
+
+### SSH security and forwarding restrictions
+
+- Tightened the real OpenSSH integration test to verify an exact `PermitOpen` destination rather than a wildcard port range.
+- Added negative forwarding checks: a different local destination port and an external Telegram API destination are rejected by the test SSH account, while the explicitly allowed destination succeeds.
+- Kept the production SSH policy restricted to `api.telegram.org:443` through both sshd `PermitOpen` and the per-key `authorized_keys` `permitopen` option.
+
+### SSH account provisioning
+
+- Updated the Russian and English VPS setup guide to avoid leaving the `telegram-socks` account with a locked password on systems where sshd rejects locked accounts before public-key authentication.
+- The guide provisions an unknown random password without displaying or storing it in shell history. SSH password and keyboard-interactive authentication remain disabled; public-key authentication is required and the account retains `/usr/sbin/nologin`, no sudo, and forwarding-only access.
+
+### Documentation and validation
+
+- Updated the architecture guide to describe the v0.6.0 implementation, strict first-contact host-key verification, process ownership checks, diagnostics redaction, telemetry, and current CI coverage.
+- CI passed on Python 3.14 and 3.14.2, Home Assistant validation, and the real OpenSSH integration test.
+
 ## 0.6.0
 
 ### Безопасность SSH и первоначальное доверие host key
