@@ -83,7 +83,7 @@ Telegram Bot Token не требуется: интеграция проверя�
 
 ### Home Assistant 2026.11 и новее — Marketplace
 
-Marketplace уже встроен в Home Assistant: отдельно устанавливать HACS или другой компонент магазина не нужно.
+Marketplace уже встроен в Home Assistant: отдельно устанавливать HACS или другой компонент магазина не нужно. См. [официальную документацию Marketplace](https://www.home-assistant.io/integrations/marketplace/).
 
 1. Открой **Настройки → Marketplace**.
 2. Нажми **Add from link** в правом верхнем углу.
