@@ -72,9 +72,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await coordinator.async_load_preferences()
         await coordinator.async_config_entry_first_refresh()
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    except Exception:
-        await coordinator.async_stop()
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+    except BaseException:
+        # CancelledError is not an Exception on supported Python versions.
+        # Always stop the partially initialized coordinator before propagating.
+        try:
+            await coordinator.async_stop()
+        finally:
+            hass.data[DOMAIN].pop(entry.entry_id, None)
         raise
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
