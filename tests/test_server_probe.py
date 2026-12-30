@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+# Ruff's import sorter classifies pytest inconsistently with test-only package stubs.
+# Keep the explicit standard-library/third-party grouping below.
+# ruff: noqa: I001
+
 import asyncio
 import importlib.util
 import sys
