@@ -118,7 +118,7 @@ No `configuration.yaml` changes are required.
 | Field | What to enter | Example / default |
 |---|---|---|
 | VPS list | One address per line, in priority order | `203.0.113.10` |
-| SSH username | SSH account name | `root` |
+| SSH username | SSH account name | `telegram-socks` |
 | Private key | Key path inside HA | `/config/ssh/vps_key` |
 | SOCKS5 bind host | Loopback only | `127.0.0.1` |
 | SOCKS5 port | Local client port | `1081` |
@@ -136,6 +136,7 @@ No `configuration.yaml` changes are required.
 - Recommended key file permissions: `600`.
 - Interactive passphrase entry is not supported.
 - SSH starts with `-F /dev/null`; the user's `~/.ssh/config`, including `ProxyJump` and `ProxyCommand`, is ignored.
+- On each VPS, use a dedicated `telegram-socks` account with no shell or sudo access and TCP forwarding restricted to `api.telegram.org:443`. See the [least-privilege SSH setup guide](docs/ssh-server-setup.md).
 
 **SOCKS5**
 - The endpoint binds only to `127.0.0.1` and is not exposed to the LAN.
@@ -183,6 +184,8 @@ The VPS switching sensor also exposes the last successful switch time, total suc
 - **VPS address** saves a manual preference. If that server is temporarily unavailable, the preference is retained and retried after connectivity returns.
 
 ## SSH security
+
+See the [least-privilege SSH setup guide](docs/ssh-server-setup.md) for a dedicated forwarding-only account without an interactive shell.
 
 ### Host-key verification
 

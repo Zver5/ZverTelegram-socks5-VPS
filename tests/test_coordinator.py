@@ -1117,9 +1117,14 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 "PubkeyAuthentication yes",
                 "StrictModes no",
                 f"AllowUsers {username}",
-                "AllowTcpForwarding yes",
+                "AllowTcpForwarding local",
+                "AllowStreamLocalForwarding no",
                 "GatewayPorts no",
-                "PermitOpen any",
+                "PermitOpen 127.0.0.1:*",
+                "PermitTTY no",
+                "X11Forwarding no",
+                "AllowAgentForwarding no",
+                "PermitTunnel no",
                 "UseDNS no",
                 "LogLevel ERROR",
                 "",
@@ -1133,7 +1138,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
 
     try:
         subprocess.run(
-            ["sudo", "-n", "useradd", "--create-home", "--shell", "/bin/bash", username],
+            ["sudo", "-n", "useradd", "--create-home", "--shell", "/usr/sbin/nologin", username],
             check=True,
         )
         password_hash = subprocess.run(
@@ -1161,6 +1166,12 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             ],
             check=True,
         )
+        public_key = client_key.with_suffix(".pub").read_text(encoding="utf-8").strip()
+        restricted_authorized_keys = tmp_path / "authorized_keys"
+        restricted_authorized_keys.write_text(
+            f'restrict,port-forwarding,permitopen="127.0.0.1:*" {public_key}\n',
+            encoding="utf-8",
+        )
         subprocess.run(
             [
                 "sudo",
@@ -1172,7 +1183,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 username,
                 "-m",
                 "600",
-                str(client_key.with_suffix(".pub")),
+                str(restricted_authorized_keys),
                 str(authorized_keys),
             ],
             check=True,
@@ -1198,37 +1209,6 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
             time.sleep(0.1)
         else:
             pytest.fail("The temporary OpenSSH server did not start")
-
-        auth_check = subprocess.run(
-            [
-                "ssh",
-                "-i",
-                str(client_key),
-                "-p",
-                str(ssh_port),
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "IdentitiesOnly=yes",
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-o",
-                f"UserKnownHostsFile={known_hosts}",
-                "-o",
-                "GlobalKnownHostsFile=/dev/null",
-                "-o",
-                "ConnectTimeout=5",
-                f"{username}@127.0.0.1",
-                "true",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        assert auth_check.returncode == 0, (
-            f"Local SSH authentication failed: {auth_check.stderr}; "
-            f"sshd log: {sshd_log.read_text(encoding='utf-8') if sshd_log.exists() else 'missing'}"
-        )
 
         coordinator = _bare_coordinator(coordinator_module)
         coordinator.servers = ["127.0.0.1"]
@@ -1369,6 +1349,18 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 assert coordinator_module.process_owns_listener(
                     process.pid, "127.0.0.1", socks_port
                 )
+                allowed_probe = await probe_tls("127.0.0.1", socks_port)
+                assert allowed_probe[0] is True, allowed_probe
+                blocked_probe = await asyncio.to_thread(
+                    coordinator_module._probe_telegram_via_socks,
+                    "127.0.0.1",
+                    socks_port,
+                    "api.telegram.org",
+                    443,
+                    client_context,
+                )
+                assert blocked_probe[0] is False
+                assert "SOCKS5 connect rejected" in blocked_probe[1]
                 assert await coordinator._stop_active() is True
                 assert process.returncode is not None
                 assert coordinator._active_process_store.async_remove.await_count == 1
