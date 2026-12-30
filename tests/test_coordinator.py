@@ -1649,3 +1649,66 @@ def test_manual_tunnel_restart_records_backoff_when_start_fails(
     assert coordinator._start_backoff.failure_count("backup.example") == 1
     assert coordinator._start_retry_remaining("backup.example") > 0
 
+
+
+def test_manual_diagnostics_does_not_hold_tunnel_operation_lock(
+    coordinator_module: types.ModuleType, tmp_path: Path
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._operation_lock = asyncio.Lock()
+    coordinator._manual_diagnostics_lock = asyncio.Lock()
+    coordinator.data = None
+    known_hosts = tmp_path / "known_hosts"
+    known_hosts.write_text("existing-host-key\\n", encoding="utf-8")
+    coordinator.known_hosts = str(known_hosts)
+    coordinator.hass = types.SimpleNamespace(
+        async_add_executor_job=AsyncMock(
+            side_effect=lambda function, *args: function(*args)
+        )
+    )
+    coordinator._prepare_known_hosts = AsyncMock()
+    probe_started = asyncio.Event()
+    release_probe = asyncio.Event()
+    diagnostic_paths: list[str] = []
+    mismatch_flags: list[bool] = []
+
+    async def probe(
+        host: str,
+        index: int,
+        *,
+        known_hosts_file: str | None = None,
+        handle_host_key_mismatch: bool = True,
+    ) -> dict[str, object]:
+        diagnostic_paths.append(str(known_hosts_file))
+        mismatch_flags.append(handle_host_key_mismatch)
+        if index == 0:
+            probe_started.set()
+            await release_probe.wait()
+        return {
+            "host": host,
+            "label": "Основной" if index == 0 else f"Резервный №{index}",
+            "priority": index + 1,
+            "ssh": True,
+            "telegram": True,
+            "state": "telegram_available",
+        }
+
+    coordinator._probe_server = AsyncMock(side_effect=probe)
+
+    async def exercise() -> None:
+        task = asyncio.create_task(coordinator.async_run_diagnostics())
+        await asyncio.wait_for(probe_started.wait(), timeout=2)
+        # Control operations can acquire the shared lock while diagnostics waits.
+        await asyncio.wait_for(coordinator._operation_lock.acquire(), timeout=0.2)
+        coordinator._operation_lock.release()
+        release_probe.set()
+        results = await task
+        assert len(results) == 2
+        assert coordinator._manual_diagnostics["state"] == "success"
+        assert len(set(diagnostic_paths)) == 1
+        assert diagnostic_paths[0] != str(known_hosts)
+        assert not Path(diagnostic_paths[0]).exists()
+        assert mismatch_flags == [False, False]
+        assert known_hosts.read_text(encoding="utf-8") == "existing-host-key\\n"
+
+    asyncio.run(exercise())

@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import socket
 import ssl
 import struct
 import subprocess
+import tempfile
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -280,6 +282,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "servers": [],
         }
         self._operation_lock = asyncio.Lock()
+        # Manual diagnostics use independent temporary SSH probes and must not
+        # block tunnel control or periodic refreshes.
+        self._manual_diagnostics_lock = asyncio.Lock()
         self._outage_tracker = TunnelOutageTracker(threshold_seconds=600)
         # Candidate host keys stay in memory until a user verifies the fingerprints
         # out of band and explicitly presses the per-VPS confirmation button.
@@ -293,8 +298,13 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=self.check_interval),
         )
 
-    def _ssh_args(self, host: str, dynamic_forward: str) -> list[str]:
-        """Build an SSH command using persistent TOFU host-key verification."""
+    def _ssh_args(
+        self,
+        host: str,
+        dynamic_forward: str,
+        known_hosts_file: str | None = None,
+    ) -> list[str]:
+        """Build an SSH command using the selected TOFU known_hosts file."""
         return [
             "ssh",
             "-F",
@@ -313,7 +323,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "-o",
             "StrictHostKeyChecking=accept-new",
             "-o",
-            f"UserKnownHostsFile={self.known_hosts}",
+            f"UserKnownHostsFile={known_hosts_file or self.known_hosts}",
             "-o",
             "GlobalKnownHostsFile=/dev/null",
             "-o",
@@ -338,11 +348,21 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.hass.async_add_executor_job(path.chmod, 0o600)
 
     async def _start_forward(
-        self, host: str, bind_host: str, port: int
+        self,
+        host: str,
+        bind_host: str,
+        port: int,
+        known_hosts_file: str | None = None,
     ) -> asyncio.subprocess.Process:
         """Start an SSH dynamic forward and continuously drain its stderr."""
+        dynamic_forward = f"{bind_host}:{port}"
+        ssh_args = (
+            self._ssh_args(host, dynamic_forward, known_hosts_file)
+            if known_hosts_file is not None
+            else self._ssh_args(host, dynamic_forward)
+        )
         process = await asyncio.create_subprocess_exec(
-            *self._ssh_args(host, f"{bind_host}:{port}"),
+            *ssh_args,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
@@ -794,7 +814,14 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return False, last_detail
 
-    async def _probe_server(self, host: str, index: int) -> dict[str, Any]:
+    async def _probe_server(
+        self,
+        host: str,
+        index: int,
+        *,
+        known_hosts_file: str | None = None,
+        handle_host_key_mismatch: bool = True,
+    ) -> dict[str, Any]:
         """Test SSH authentication and Telegram access through a temporary tunnel."""
         started_at = time.perf_counter()
         label = "Основной" if index == 0 else f"Резервный №{index}"
@@ -817,12 +844,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             probe_port = _free_local_port()
             # A successful dynamic-forward startup proves SSH authentication too;
             # avoid opening a second SSH connection for a separate "true" probe.
-            process = await self._start_forward(host, "127.0.0.1", probe_port)
+            process = await self._start_forward(
+                host, "127.0.0.1", probe_port, known_hosts_file
+            )
             ready, error = await self._wait_for_listener(
                 process, "127.0.0.1", probe_port
             )
             if not ready:
-                await self._handle_host_key_mismatch(host, error)
+                if handle_host_key_mismatch:
+                    await self._handle_host_key_mismatch(host, error)
                 result["state"] = "socks_failed"
                 diagnostic = diagnose_ssh_error(
                     error or "SSH SOCKS forwarding failed"
@@ -1552,12 +1582,13 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
     async def async_run_diagnostics(self) -> list[dict[str, Any]]:
-        """Probe every configured VPS without changing the active tunnel."""
-        async with self._operation_lock:
+        """Probe every configured VPS without locking persistent tunnel operations."""
+        async with self._manual_diagnostics_lock:
             if self._shutdown:
                 return []
 
             started = time.perf_counter()
+            servers = list(self.servers)
             results: list[dict[str, Any]] = []
             self._publish_manual_diagnostics(
                 state="running",
@@ -1566,38 +1597,64 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 last_checked=None,
                 duration_ms=None,
                 completed=0,
-                total=len(self.servers),
-                current_host=self.servers[0] if self.servers else None,
+                total=len(servers),
+                current_host=servers[0] if servers else None,
                 servers=[],
             )
             try:
                 await self._prepare_known_hosts()
-                for index, host in enumerate(self.servers):
-                    self._publish_manual_diagnostics(
-                        current_host=host,
-                        completed=index,
+                # OpenSSH may update known_hosts on first contact. A private
+                # snapshot avoids races with persistent SSH and key confirmation.
+                with tempfile.TemporaryDirectory(
+                    prefix="zvertelegram-diagnostics-"
+                ) as temp_dir:
+                    diagnostic_known_hosts = str(Path(temp_dir) / "known_hosts")
+                    await self.hass.async_add_executor_job(
+                        shutil.copyfile, self.known_hosts, diagnostic_known_hosts
                     )
-                    # _probe_server uses a temporary loopback port and always stops
-                    # only its own SSH child. The fixed SOCKS endpoint stays untouched.
-                    result = await self._probe_server(host, index)
-                    results.append(result)
-                    self._publish_manual_diagnostics(
-                        completed=index + 1,
-                        current_host=(
-                            self.servers[index + 1]
-                            if index + 1 < len(self.servers)
-                            else None
-                        ),
-                        servers=list(results),
+                    await self.hass.async_add_executor_job(
+                        os.chmod, diagnostic_known_hosts, 0o600
                     )
-                    _LOGGER.info(
-                        "On-demand diagnostic VPS %s (%s): state=%s ssh=%s telegram=%s",
-                        index + 1,
-                        host,
-                        result.get("state"),
-                        result.get("ssh"),
-                        result.get("telegram"),
-                    )
+                    for index, host in enumerate(servers):
+                        if self._shutdown:
+                            self._publish_manual_diagnostics(
+                                state="cancelled",
+                                summary="Проверка остановлена при выгрузке интеграции.",
+                                current_host=None,
+                                servers=list(results),
+                            )
+                            break
+                        self._publish_manual_diagnostics(
+                            current_host=host,
+                            completed=index,
+                        )
+                        # Diagnostics owns only its temporary SSH child and
+                        # isolated known_hosts copy; regular refresh handles key
+                        # mismatch approval state without racing this operation.
+                        result = await self._probe_server(
+                            host,
+                            index,
+                            known_hosts_file=diagnostic_known_hosts,
+                            handle_host_key_mismatch=False,
+                        )
+                        results.append(result)
+                        self._publish_manual_diagnostics(
+                            completed=index + 1,
+                            current_host=(
+                                servers[index + 1]
+                                if index + 1 < len(servers)
+                                else None
+                            ),
+                            servers=list(results),
+                        )
+                        _LOGGER.info(
+                            "On-demand diagnostic VPS %s (%s): state=%s ssh=%s telegram=%s",
+                            index + 1,
+                            host,
+                            result.get("state"),
+                            result.get("ssh"),
+                            result.get("telegram"),
+                        )
             except asyncio.CancelledError:
                 self._publish_manual_diagnostics(
                     state="cancelled",
@@ -1611,8 +1668,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 diagnostic = diagnose_internal_error(
                     "manual_diagnostics", f"{type(err).__name__}: {err}"
                 )
-                for index in range(len(results), len(self.servers)):
-                    host = self.servers[index]
+                for index in range(len(results), len(servers)):
+                    host = servers[index]
                     results.append(
                         {
                             "host": host,
@@ -1633,15 +1690,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 current_state = self._manual_diagnostics.get("state")
                 if current_state == "running":
                     available = sum(bool(item.get("telegram")) for item in results)
-                    if results and available == len(self.servers):
+                    if results and available == len(servers):
                         state = "success"
-                        summary = f"Все VPS доступны ({available}/{len(self.servers)})."
+                        summary = f"Все VPS доступны ({available}/{len(servers)})."
                     elif available:
                         state = "partial"
-                        summary = f"Доступны не все VPS ({available}/{len(self.servers)})."
+                        summary = f"Доступны не все VPS ({available}/{len(servers)})."
                     else:
                         state = "failed"
-                        summary = f"Нет доступных VPS (0/{len(self.servers)})."
+                        summary = f"Нет доступных VPS (0/{len(servers)})."
                     self._publish_manual_diagnostics(
                         state=state,
                         summary=summary,
@@ -1650,7 +1707,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     last_checked=datetime.now().astimezone().isoformat(),
                     duration_ms=duration_ms,
                     completed=len(results),
-                    total=len(self.servers),
+                    total=len(servers),
                     current_host=None,
                     servers=list(results),
                 )
