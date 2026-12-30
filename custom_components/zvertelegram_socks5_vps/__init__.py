@@ -105,5 +105,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # the managed SSH process is interrupted or fails, Home Assistant can
             # retry unload without losing the only owner of its recovery state.
             await coordinator.async_stop()
-            domain_data.pop(entry.entry_id, None)
+            if domain_data.get(entry.entry_id) is coordinator:
+                domain_data.pop(entry.entry_id)
     return unload_ok
