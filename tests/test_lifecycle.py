@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-import shutil
 import sys
 import types
 from pathlib import Path
@@ -22,6 +21,7 @@ MODULE_NAME = "custom_components.zvertelegram_socks5_vps"
 @pytest.fixture
 def integration_module(monkeypatch: pytest.MonkeyPatch) -> tuple[types.ModuleType, type]:
     """Load the real integration entry point with a controlled HA boundary."""
+
     class FakeCoordinator:
         instances: list[FakeCoordinator] = []
         first_refresh_error: BaseException | None = None
@@ -54,7 +54,9 @@ def integration_module(monkeypatch: pytest.MonkeyPatch) -> tuple[types.ModuleTyp
     core = types.ModuleType("homeassistant.core")
     core.HomeAssistant = type("HomeAssistant", (), {})
     const = types.ModuleType("homeassistant.const")
-    const.Platform = types.SimpleNamespace(SENSOR="sensor", BUTTON="button", SELECT="select")
+    const.Platform = types.SimpleNamespace(
+        SENSOR="sensor", BUTTON="button", SELECT="select"
+    )
     exceptions = types.ModuleType("homeassistant.exceptions")
     exceptions.ConfigEntryNotReady = type("ConfigEntryNotReady", (Exception,), {})
 
@@ -131,15 +133,17 @@ def _private_key(tmp_path: Path) -> Path:
     return key
 
 
-@pytest.mark.asyncio
-async def test_setup_entry_loads_coordinator_before_forwarding_platforms(
+def test_setup_entry_loads_coordinator_before_forwarding_platforms(
     integration_module: tuple[types.ModuleType, type], tmp_path: Path
 ) -> None:
     integration, coordinator_type = integration_module
     hass = _hass()
     entry = _entry(_private_key(tmp_path))
 
-    assert await integration.async_setup_entry(hass, entry) is True
+    async def exercise() -> None:
+        assert await integration.async_setup_entry(hass, entry) is True
+
+    asyncio.run(exercise())
 
     coordinator = coordinator_type.instances[-1]
     assert coordinator.calls == ["load_preferences", "first_refresh"]
@@ -154,8 +158,7 @@ async def test_setup_entry_loads_coordinator_before_forwarding_platforms(
     entry.add_update_listener.assert_called_once_with(integration.async_reload_entry)
 
 
-@pytest.mark.asyncio
-async def test_setup_failure_stops_coordinator_and_removes_partial_entry(
+def test_setup_failure_stops_coordinator_and_removes_partial_entry(
     integration_module: tuple[types.ModuleType, type], tmp_path: Path
 ) -> None:
     integration, coordinator_type = integration_module
@@ -163,8 +166,11 @@ async def test_setup_failure_stops_coordinator_and_removes_partial_entry(
     hass = _hass()
     entry = _entry(_private_key(tmp_path))
 
-    with pytest.raises(RuntimeError, match="initial refresh failed"):
-        await integration.async_setup_entry(hass, entry)
+    async def exercise() -> None:
+        with pytest.raises(RuntimeError, match="initial refresh failed"):
+            await integration.async_setup_entry(hass, entry)
+
+    asyncio.run(exercise())
 
     coordinator = coordinator_type.instances[-1]
     assert coordinator.calls == ["load_preferences", "first_refresh", "stop"]
@@ -172,8 +178,7 @@ async def test_setup_failure_stops_coordinator_and_removes_partial_entry(
     hass.config_entries.async_forward_entry_setups.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_setup_cancellation_stops_coordinator_and_removes_partial_entry(
+def test_setup_cancellation_stops_coordinator_and_removes_partial_entry(
     integration_module: tuple[types.ModuleType, type], tmp_path: Path
 ) -> None:
     integration, coordinator_type = integration_module
@@ -181,16 +186,18 @@ async def test_setup_cancellation_stops_coordinator_and_removes_partial_entry(
     hass = _hass()
     entry = _entry(_private_key(tmp_path))
 
-    with pytest.raises(asyncio.CancelledError):
-        await integration.async_setup_entry(hass, entry)
+    async def exercise() -> None:
+        with pytest.raises(asyncio.CancelledError):
+            await integration.async_setup_entry(hass, entry)
+
+    asyncio.run(exercise())
 
     coordinator = coordinator_type.instances[-1]
     assert coordinator.calls == ["load_preferences", "first_refresh", "stop"]
     assert integration.DOMAIN not in hass.data or entry.entry_id not in hass.data[integration.DOMAIN]
 
 
-@pytest.mark.asyncio
-async def test_unload_stops_coordinator_only_after_platforms_unload(
+def test_unload_stops_coordinator_only_after_platforms_unload(
     integration_module: tuple[types.ModuleType, type], tmp_path: Path
 ) -> None:
     integration, coordinator_type = integration_module
@@ -199,7 +206,10 @@ async def test_unload_stops_coordinator_only_after_platforms_unload(
     coordinator = coordinator_type(hass, entry)
     hass.data[integration.DOMAIN] = {entry.entry_id: coordinator}
 
-    assert await integration.async_unload_entry(hass, entry) is True
+    async def exercise() -> None:
+        assert await integration.async_unload_entry(hass, entry) is True
+
+    asyncio.run(exercise())
 
     hass.config_entries.async_unload_platforms.assert_awaited_once_with(
         entry, integration.PLATFORMS
@@ -208,8 +218,7 @@ async def test_unload_stops_coordinator_only_after_platforms_unload(
     assert entry.entry_id not in hass.data[integration.DOMAIN]
 
 
-@pytest.mark.asyncio
-async def test_failed_platform_unload_preserves_coordinator_and_tunnel(
+def test_failed_platform_unload_preserves_coordinator_and_tunnel(
     integration_module: tuple[types.ModuleType, type], tmp_path: Path
 ) -> None:
     integration, coordinator_type = integration_module
@@ -219,27 +228,31 @@ async def test_failed_platform_unload_preserves_coordinator_and_tunnel(
     coordinator = coordinator_type(hass, entry)
     hass.data[integration.DOMAIN] = {entry.entry_id: coordinator}
 
-    assert await integration.async_unload_entry(hass, entry) is False
+    async def exercise() -> None:
+        assert await integration.async_unload_entry(hass, entry) is False
+
+    asyncio.run(exercise())
 
     assert coordinator.calls == []
     assert hass.data[integration.DOMAIN][entry.entry_id] is coordinator
 
 
-@pytest.mark.asyncio
-async def test_reload_entry_delegates_to_home_assistant_config_entries(
+def test_reload_entry_delegates_to_home_assistant_config_entries(
     integration_module: tuple[types.ModuleType, type], tmp_path: Path
 ) -> None:
     integration, _coordinator_type = integration_module
     hass = _hass()
     entry = _entry(_private_key(tmp_path))
 
-    await integration.async_reload_entry(hass, entry)
+    async def exercise() -> None:
+        await integration.async_reload_entry(hass, entry)
+
+    asyncio.run(exercise())
 
     hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
 
 
-@pytest.mark.asyncio
-async def test_setup_rejects_private_key_with_group_or_world_permissions(
+def test_setup_rejects_private_key_with_group_or_world_permissions(
     integration_module: tuple[types.ModuleType, type], tmp_path: Path
 ) -> None:
     integration, coordinator_type = integration_module
@@ -248,8 +261,13 @@ async def test_setup_rejects_private_key_with_group_or_world_permissions(
     hass = _hass()
     entry = _entry(key)
 
-    with pytest.raises(integration.ConfigEntryNotReady, match="permissions are too open"):
-        await integration.async_setup_entry(hass, entry)
+    async def exercise() -> None:
+        with pytest.raises(
+            integration.ConfigEntryNotReady, match="permissions are too open"
+        ):
+            await integration.async_setup_entry(hass, entry)
+
+    asyncio.run(exercise())
 
     assert coordinator_type.instances == []
     assert hass.data == {}
