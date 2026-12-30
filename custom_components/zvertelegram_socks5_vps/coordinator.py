@@ -644,6 +644,23 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             await process.communicate()
 
+    async def _telegram_probe(self, host: str, port: int) -> tuple[bool, str]:
+        """Run the blocking SOCKS5/TLS probe outside the event loop."""
+        return await self.hass.async_add_executor_job(
+            probe._probe_telegram_via_socks, host, port
+        )
+
+    async def _probe_telegram_with_retry(
+        self,
+        proxy_host: str,
+        proxy_port: int,
+        process: asyncio.subprocess.Process | None = None,
+    ) -> tuple[bool, str]:
+        """Share transient-startup retry behavior with temporary VPS probes."""
+        return await ServerProbe(self)._probe_telegram_with_retry(
+            proxy_host, proxy_port, process
+        )
+
     async def _probe_server(
         self,
         host: str,
