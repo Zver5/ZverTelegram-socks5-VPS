@@ -7,6 +7,7 @@ server selection, failover, and state mutation remain in the coordinator.
 from __future__ import annotations
 
 import asyncio
+import logging
 import subprocess
 import time
 from typing import Any, Protocol
@@ -18,6 +19,8 @@ from .diagnostics import (
 )
 from .probe import _free_local_port, _probe_telegram_via_socks
 from .process import find_listener_processes, process_owns_listener
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class ProbeRuntime(Protocol):
@@ -80,7 +83,7 @@ class ServerProbe:
         last_detail = "SOCKS5 probe did not complete"
         for attempt in range(5):
             try:
-                succeeded, detail = await self.runtime._telegram_probe(
+                succeeded, detail = await self._telegram_probe(
                     proxy_host, proxy_port
                 )
             except OSError as err:
@@ -107,7 +110,7 @@ class ServerProbe:
 
         return False, last_detail
 
-    async def _probe_server(
+    async def async_probe(
         self,
         host: str,
         index: int,
@@ -194,7 +197,7 @@ class ServerProbe:
 
             result["ssh"] = True
             probe_started = time.perf_counter()
-            telegram_ok, detail = await self.runtime._probe_telegram_with_retry(
+            telegram_ok, detail = await self._probe_telegram_with_retry(
                 "127.0.0.1", probe_port, process
             )
             result["telegram_probe_duration_ms"] = round(
