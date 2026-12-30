@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .entity_ids import host_key_button_unique_id
 from .coordinator import TunnelManagerCoordinator
 
 
@@ -35,13 +36,10 @@ async def async_setup_entry(
             or unique_id == f"{entry.entry_id}_button_return_primary"
             or unique_id.startswith(f"{entry.entry_id}_button_switch_server_")
         )
-        stale_confirmation = (
-            unique_id.startswith(f"{entry.entry_id}_button_confirm_host_key_")
-            and not any(
-                coordinator.has_pending_host_key(host)
-                and unique_id.endswith(f"_{index + 1}")
-                for index, host in enumerate(coordinator.servers)
-            )
+        # Dynamic confirmation entities are rebuilt from the in-memory pending
+        # host-key state. Remove legacy index-based IDs and any stale IDs first.
+        stale_confirmation = unique_id.startswith(
+            f"{entry.entry_id}_button_confirm_host_key_"
         )
         if obsolete or stale_confirmation:
             registry.async_remove(registered.entity_id)
@@ -91,8 +89,10 @@ class TunnelManagerButton(CoordinatorEntity[TunnelManagerCoordinator], ButtonEnt
         self._last_result: str | None = None
         self._last_report: str | None = None
         self._last_checked: str | None = None
-        suffix = f"_{index + 1}" if index is not None else ""
-        self._attr_unique_id = f"{entry.entry_id}_button_{button_type}{suffix}"
+        if button_type == "confirm_host_key" and host is not None:
+            self._attr_unique_id = host_key_button_unique_id(entry.entry_id, host)
+        else:
+            self._attr_unique_id = f"{entry.entry_id}_button_{button_type}"
         self._attr_translation_key = button_type
         if host is not None:
             self._attr_translation_placeholders = {
