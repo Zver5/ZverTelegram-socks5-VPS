@@ -7,11 +7,11 @@
 
 Интеграция проверяет весь маршрут до `api.telegram.org` — SSH, SOCKS5, TLS и HTTPS. Поэтому она отличает доступность SSH-сервера от фактической доступности Telegram API через этот VPS.
 
-**Версия:** 0.5.4 · **Домен:** `zvertelegram_socks5_vps` · [История изменений](CHANGELOG.md)
+**Версия:** 0.6.0 · **Домен:** `zvertelegram_socks5_vps` · [История изменений](CHANGELOG.md)
 
 | Параметр | Значение |
 |---|---|
-| Версия | `0.5.4` |
+| Версия | `0.6.0` |
 | Домен Home Assistant | `zvertelegram_socks5_vps` |
 | Локальный endpoint | `127.0.0.1:1081` по умолчанию |
 | Транспорт | SSH dynamic forwarding / SOCKS5 / TCP |
