@@ -12,7 +12,7 @@ CONF_CHECK_INTERVAL = "check_interval"
 CONF_MANUAL_SERVER = "manual_server"
 
 DEFAULT_SERVERS = ""
-DEFAULT_USERNAME = "root"
+DEFAULT_USERNAME = "telegram-socks"
 DEFAULT_PRIVATE_KEY = "/config/ssh/vps_key"
 DEFAULT_SOCKS_HOST = "127.0.0.1"
 DEFAULT_SOCKS_PORT = 1081

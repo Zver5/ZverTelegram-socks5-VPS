@@ -274,3 +274,12 @@ def test_setup_rejects_private_key_with_group_or_world_permissions(
 
     assert coordinator_type.instances == []
     assert hass.data == {}
+
+def test_new_config_flow_defaults_to_restricted_ssh_account(
+    integration_module: tuple[types.ModuleType, type],
+) -> None:
+    integration, _coordinator_type = integration_module
+    const_module = importlib.import_module(f"{MODULE_NAME}.const")
+
+    assert const_module.DEFAULT_USERNAME == "telegram-socks"
+    assert integration.DOMAIN == "zvertelegram_socks5_vps"
