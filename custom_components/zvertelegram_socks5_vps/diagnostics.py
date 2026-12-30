@@ -40,6 +40,10 @@ def safe_server_diagnostic(item: dict[str, Any], index: int) -> dict[str, Any]:
         "start_failures": item.get("start_failures"),
         "start_retry_in_seconds": item.get("start_retry_in_seconds"),
         "host_key_update_pending": item.get("host_key_update_pending"),
+        "last_probe_at": item.get("last_probe_at"),
+        "last_success_at": item.get("last_success_at"),
+        "last_failure_at": item.get("last_failure_at"),
+        "last_failure_code": item.get("last_failure_code"),
     }
 
 
@@ -537,6 +541,15 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
         "last_error_code": data.get("last_error_code"),
         "last_error_suggestion": data.get("last_error_suggestion"),
         "last_check": data.get("last_check"),
+        "last_probe_at": data.get("last_probe_at"),
+        "last_success_at": data.get("last_success_at"),
+        "last_recovery_at": data.get("last_recovery_at"),
+        "last_recovery_duration_seconds": data.get(
+            "last_recovery_duration_seconds"
+        ),
+        "last_switch_reason": data.get("last_switch_reason"),
+        "last_failover_reason": data.get("last_failover_reason"),
+        "last_failover_at": data.get("last_failover_at"),
         "check_duration_ms": data.get("check_duration_ms"),
         "servers": server_rows,
     }

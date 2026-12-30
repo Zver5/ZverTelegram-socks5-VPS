@@ -47,6 +47,7 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 - Safe management of integration-owned SSH processes and recovery after an unexpected HA shutdown.
 - Verification that the SOCKS5 TCP LISTEN socket belongs to the exact SSH process.
 - Diagnostic sensors, actionable error details, and a separate all-VPS check.
+- Telemetry for last probe/success timestamps, per-VPS failure codes, failover reason, and recovery duration.
 - Stable per-VPS sensor unique IDs: changing server order does not create replacement entities or discard their history.
 - Dedicated SSH `known_hosts`, explicit confirmation of changed host keys, and a backup before replacement.
 - Notifications for sustained Telegram API outages, recovery, and VPS switches.

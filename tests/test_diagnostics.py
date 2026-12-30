@@ -268,6 +268,17 @@ def test_config_entry_diagnostics_redacts_credentials_and_raw_runtime_details(
             "last_error_code": "ssh_auth_failed",
             "last_error_suggestion": "Check the SSH key.",
             "last_check": "2026-12-31T00:00:00+00:00",
+            "last_probe_at": "2026-12-31T00:00:00+00:00",
+            "last_success_at": "2026-12-30T23:59:00+00:00",
+            "last_recovery_at": "2026-12-30T23:58:00+00:00",
+            "last_recovery_duration_seconds": 18.5,
+            "last_switch_reason": "automatic_failover",
+            "last_switch_from": host,
+            "last_switch_to": host,
+            "last_failover_reason": "ssh_connect_timeout",
+            "last_failover_from": host,
+            "last_failover_to": host,
+            "last_failover_at": "2026-12-30T23:57:00+00:00",
             "check_duration_ms": 10,
             "servers": [
                 {

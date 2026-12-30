@@ -48,11 +48,28 @@ def test_recovery_is_emitted_once_after_alerted_outage() -> None:
     assert tracker.update(True, 612.0) is None
 
 
+def test_outage_duration_is_recorded_even_when_no_alert_was_sent() -> None:
+    tracker = TunnelOutageTracker(threshold_seconds=600)
+    assert tracker.update(False, 10.0) is None
+    assert tracker.update(True, 13.5) is None
+    assert tracker.last_outage_duration_seconds == 3.5
+
+
+def test_sustained_outage_duration_is_available_on_recovery() -> None:
+    tracker = TunnelOutageTracker(threshold_seconds=10)
+    assert tracker.update(False, 1.0) is None
+    assert tracker.update(False, 11.0) == "outage"
+    assert tracker.update(True, 16.25) == "recovered"
+    assert tracker.last_outage_duration_seconds == 15.25
+
+
 def test_new_outage_after_recovery_gets_a_new_timer() -> None:
     tracker = TunnelOutageTracker(threshold_seconds=10)
     tracker.update(False, 0.0)
     assert tracker.update(False, 10.0) == "outage"
     assert tracker.update(True, 11.0) == "recovered"
+    assert tracker.last_outage_duration_seconds == 11.0
     assert tracker.update(False, 100.0) is None
+    assert tracker.last_outage_duration_seconds is None
     assert tracker.update(False, 109.9) is None
     assert tracker.update(False, 110.0) == "outage"
