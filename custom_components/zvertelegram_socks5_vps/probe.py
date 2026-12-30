@@ -1,7 +1,7 @@
-"""Synchronous SOCKS5 and HTTPS probe helpers.
+"""SOCKS5 and HTTPS reachability probe helpers.
 
-These functions perform blocking socket I/O and must be run from Home Assistant
-through an executor, never directly on the event loop.
+The HTTPS probe performs blocking network I/O and must run through the Home
+Assistant executor. The ephemeral-port helper only binds to loopback briefly.
 """
 
 from __future__ import annotations
