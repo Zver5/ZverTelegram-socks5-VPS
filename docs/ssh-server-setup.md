@@ -30,7 +30,7 @@ sudo useradd --system --user-group --create-home \
 # useradd locks a new account's password by default. Give it an unknown,
 # random password so sshd can accept public-key authentication on systems
 # that reject locked accounts. SSH password authentication stays disabled below.
-sudo sh -c 'printf "telegram-socks:%s\\n" "$(openssl rand -base64 48)" | chpasswd'
+sudo sh -c 'printf "telegram-socks:%s\n" "$(openssl rand -base64 48)" | chpasswd'
 
 sudo install -d -o telegram-socks -g telegram-socks -m 700 \
   /var/lib/telegram-socks/.ssh
@@ -125,7 +125,7 @@ sudo useradd --system --user-group --create-home \
 # useradd locks a new account's password by default. Set an unknown random
 # password so sshd can accept public-key authentication on systems that reject
 # locked accounts. SSH password authentication remains disabled below.
-sudo sh -c 'printf "telegram-socks:%s\\n" "$(openssl rand -base64 48)" | chpasswd'
+sudo sh -c 'printf "telegram-socks:%s\n" "$(openssl rand -base64 48)" | chpasswd'
 
 sudo install -d -o telegram-socks -g telegram-socks -m 700 \
   /var/lib/telegram-socks/.ssh
