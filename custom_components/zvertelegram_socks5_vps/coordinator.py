@@ -2188,14 +2188,24 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             finally:
                 # Even if coordinator shutdown is interrupted, make a best effort
                 # to stop SSH. A later async_stop call may retry if it survives.
-                async with self._operation_lock:
-                    await self._stop_active()
+                try:
+                    async with self._operation_lock:
+                        await self._stop_active()
+                finally:
+                    # Manual selection probes run outside the operation lock. Wait
+                    # for their temporary SSH child to finish before unload returns.
+                    async with self._manual_switch_lock:
+                        pass
             return
 
         # Do not repeat the parent shutdown, but retry process cleanup. This matters
         # when the first stop attempt could not safely terminate the SSH child.
-        async with self._operation_lock:
-            await self._stop_active()
+        try:
+            async with self._operation_lock:
+                await self._stop_active()
+        finally:
+            async with self._manual_switch_lock:
+                pass
 
     async def async_stop(self) -> None:
         """Stop the managed SSH tunnel during config-entry unload."""
