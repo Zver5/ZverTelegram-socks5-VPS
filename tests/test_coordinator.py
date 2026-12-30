@@ -172,6 +172,8 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._switch_state = "idle"
     coordinator._switch_target = None
     coordinator._switch_detail = None
+    coordinator._operation_lock = asyncio.Lock()
+    coordinator._manual_switch_lock = asyncio.Lock()
 
     def set_switch_state(
         state: str, target: str | None = None, detail: str | None = None
@@ -407,6 +409,89 @@ def test_local_port_conflict_skips_useless_restore_and_server_backoff(
     assert coordinator._active_host is None
     assert coordinator._switch_state == "error"
     assert "активный туннель отсутствует" in coordinator._switch_detail
+
+
+def test_manual_switch_probe_does_not_hold_tunnel_operation_lock(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._async_save_preferences = AsyncMock()
+    coordinator.async_request_refresh = AsyncMock()
+    coordinator._switch_to = AsyncMock(return_value=True)
+    probe_started = asyncio.Event()
+    release_probe = asyncio.Event()
+
+    async def slow_probe(*_args: object, **_kwargs: object) -> dict[str, object]:
+        probe_started.set()
+        await release_probe.wait()
+        return {"telegram": True, "_host_key_error": None}
+
+    coordinator._probe_server = AsyncMock(side_effect=slow_probe)
+
+    async def exercise() -> bool:
+        switch_task = asyncio.create_task(
+            coordinator.async_switch_to("backup.example")
+        )
+        await asyncio.wait_for(probe_started.wait(), timeout=1)
+        acquired = await asyncio.wait_for(
+            coordinator._operation_lock.acquire(), timeout=0.2
+        )
+        if acquired:
+            coordinator._operation_lock.release()
+        release_probe.set()
+        return await switch_task
+
+    assert asyncio.run(exercise()) is True
+    coordinator._probe_server.assert_awaited_once_with(
+        "backup.example", 1, handle_host_key_mismatch=False
+    )
+    coordinator._switch_to.assert_awaited_once_with(
+        "backup.example", reason="manual"
+    )
+    coordinator._async_save_preferences.assert_awaited_once()
+    coordinator.async_request_refresh.assert_awaited_once()
+
+
+def test_return_primary_probe_does_not_hold_tunnel_operation_lock(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._active_host = "backup.example"
+    coordinator._manual_server = "backup.example"
+    coordinator._async_save_preferences = AsyncMock()
+    coordinator.async_request_refresh = AsyncMock()
+    coordinator._switch_to = AsyncMock(return_value=True)
+    probe_started = asyncio.Event()
+    release_probe = asyncio.Event()
+
+    async def slow_probe(*_args: object, **_kwargs: object) -> dict[str, object]:
+        probe_started.set()
+        await release_probe.wait()
+        return {"telegram": True, "_host_key_error": None}
+
+    coordinator._probe_server = AsyncMock(side_effect=slow_probe)
+
+    async def exercise() -> bool:
+        switch_task = asyncio.create_task(coordinator.async_return_primary())
+        await asyncio.wait_for(probe_started.wait(), timeout=1)
+        acquired = await asyncio.wait_for(
+            coordinator._operation_lock.acquire(), timeout=0.2
+        )
+        if acquired:
+            coordinator._operation_lock.release()
+        release_probe.set()
+        return await switch_task
+
+    assert asyncio.run(exercise()) is True
+    coordinator._probe_server.assert_awaited_once_with(
+        "primary.example", 0, handle_host_key_mismatch=False
+    )
+    coordinator._switch_to.assert_awaited_once_with(
+        "primary.example", reason="manual"
+    )
+    assert coordinator._manual_server is None
+    coordinator._async_save_preferences.assert_awaited_once()
+    coordinator.async_request_refresh.assert_awaited_once()
 
 
 def test_automatic_switch_respects_retry_cooldown_but_manual_switch_bypasses_it(
