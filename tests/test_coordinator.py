@@ -174,6 +174,8 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._switch_detail = None
     coordinator._operation_lock = asyncio.Lock()
     coordinator._manual_switch_lock = asyncio.Lock()
+    coordinator._manual_switch_generation = 0
+    coordinator._manual_switch_in_progress = False
 
     def set_switch_state(
         state: str, target: str | None = None, detail: str | None = None
@@ -409,6 +411,85 @@ def test_local_port_conflict_skips_useless_restore_and_server_backoff(
     assert coordinator._active_host is None
     assert coordinator._switch_state == "error"
     assert "активный туннель отсутствует" in coordinator._switch_detail
+
+
+def test_refresh_discards_standby_results_invalidated_by_manual_switch(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._prepare_known_hosts = AsyncMock()
+    coordinator.known_hosts = "/unused/known_hosts"
+    coordinator.data = {"status": "previous"}
+
+    async def executor(_function: object, *_args: object) -> None:
+        return None
+
+    coordinator.hass.async_add_executor_job = executor
+    coordinator._async_update_data_locked = AsyncMock(
+        return_value={"status": "fresh"}
+    )
+    coordinator._async_save_preferences = AsyncMock()
+    coordinator.async_request_refresh = AsyncMock()
+    refresh_probe_started = asyncio.Event()
+    release_refresh_probe = asyncio.Event()
+    manual_probe_started = asyncio.Event()
+    release_manual_probe = asyncio.Event()
+    refresh_probe_calls = 0
+
+    async def probe(
+        host: str, _index: int, **kwargs: object
+    ) -> dict[str, object]:
+        nonlocal refresh_probe_calls
+        if "known_hosts_file" in kwargs:
+            refresh_probe_calls += 1
+            if refresh_probe_calls == 1:
+                refresh_probe_started.set()
+                await release_refresh_probe.wait()
+            return {"host": host, "telegram": True}
+        manual_probe_started.set()
+        await release_manual_probe.wait()
+        return {"host": host, "telegram": True, "_host_key_error": None}
+
+    coordinator._probe_server = AsyncMock(side_effect=probe)
+
+    async def switch_to(host: str, *, reason: str) -> bool:
+        assert reason == "manual"
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(
+            returncode=None, pid=456
+        )
+        return True
+
+    coordinator._switch_to = AsyncMock(side_effect=switch_to)
+
+    async def exercise() -> dict[str, object]:
+        refresh_task = asyncio.create_task(coordinator._async_update_data())
+        await asyncio.wait_for(refresh_probe_started.wait(), timeout=1)
+        switch_task = asyncio.create_task(
+            coordinator.async_switch_to("backup.example")
+        )
+        await asyncio.wait_for(manual_probe_started.wait(), timeout=1)
+
+        release_refresh_probe.set()
+        await asyncio.sleep(0)
+        assert coordinator._async_update_data_locked.await_count == 0
+        assert refresh_task.done() is False
+
+        release_manual_probe.set()
+        assert await switch_task is True
+        return await refresh_task
+
+    result = asyncio.run(exercise())
+
+    assert result == {"status": "fresh"}
+    coordinator._async_update_data_locked.assert_awaited_once()
+    prechecked = coordinator._async_update_data_locked.await_args.kwargs[
+        "prechecked_statuses"
+    ]
+    assert set(prechecked) == {"primary.example"}
+    coordinator._switch_to.assert_awaited_once_with(
+        "backup.example", reason="manual"
+    )
 
 
 def test_manual_switch_probe_does_not_hold_tunnel_operation_lock(
