@@ -17,7 +17,7 @@ from .diagnostics import (
     diagnose_ssh_error,
     diagnose_telegram_error,
 )
-from .probe import _free_local_port, _probe_telegram_via_socks
+from .probe import _free_local_port
 from .process import find_listener_processes, process_owns_listener
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,43 +27,6 @@ class ProbeRuntime(Protocol):
     """Narrow coordinator operations needed by a temporary VPS probe."""
 
     hass: Any
-
-    async def _start_forward(
-        self,
-        host: str,
-        bind_host: str,
-        port: int,
-        known_hosts_file: str | None = None,
-    ) -> asyncio.subprocess.Process: ...
-
-    async def _wait_for_listener(
-        self, process: asyncio.subprocess.Process, host: str, port: int
-    ) -> tuple[bool, str | None]: ...
-
-    async def _stop_process(
-        self, process: asyncio.subprocess.Process | None
-    ) -> None: ...
-
-    async def _forward_stderr_text(
-        self, process: asyncio.subprocess.Process
-    ) -> str: ...
-
-    async def _handle_host_key_mismatch(
-        self, host: str, detail: str | None
-    ) -> None: ...
-
-
-class ServerProbe:
-    """Run isolated SSH and Telegram checks without owning persistent tunnel state."""
-
-    def __init__(self, runtime: ProbeRuntime) -> None:
-        self.runtime = runtime
-
-    async def _telegram_probe(self, host: str, port: int) -> tuple[bool, str]:
-        """Run the blocking SOCKS5/TLS probe outside the event loop."""
-        return await self.runtime.hass.async_add_executor_job(
-            _probe_telegram_via_socks, host, port
-        )
 
     async def _probe_telegram_with_retry(
         self,
@@ -83,7 +46,7 @@ class ServerProbe:
         last_detail = "SOCKS5 probe did not complete"
         for attempt in range(5):
             try:
-                succeeded, detail = await self._telegram_probe(
+                succeeded, detail = await self.runtime._telegram_probe(
                     proxy_host, proxy_port
                 )
             except OSError as err:
