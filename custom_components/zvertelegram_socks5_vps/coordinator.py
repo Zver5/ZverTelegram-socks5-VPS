@@ -50,7 +50,6 @@ from .host_keys import (
     scan_host_keys,
 )
 from .notifications import TunnelOutageTracker
-from .probe import _free_local_port, _probe_telegram_via_socks
 from .process import (
     find_listener_processes,
     process_identity_matches,
@@ -59,6 +58,7 @@ from .process import (
     terminate_managed_process,
 )
 from .retry import ServerStartBackoff
+from .server_probe import ServerProbe
 
 _LOGGER = logging.getLogger(__name__)
 FAILOVER_FAILURES = 2
@@ -647,7 +647,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _telegram_probe(self, host: str, port: int) -> tuple[bool, str]:
         """Run the blocking SOCKS5/TLS probe outside the event loop."""
         return await self.hass.async_add_executor_job(
-            _probe_telegram_via_socks, host, port
+            probe._probe_telegram_via_socks, host, port
         )
 
     async def _probe_telegram_with_retry(
@@ -656,44 +656,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         proxy_port: int,
         process: asyncio.subprocess.Process | None = None,
     ) -> tuple[bool, str]:
-        """Retry only transient local SOCKS/SSH startup failures."""
-        transient_markers = (
-            "connectionerror",
-            "connection refused",
-            "connection reset",
-            "connection aborted",
-            "broken pipe",
-            "peer closed",
+        """Share transient-startup retry behavior with temporary VPS probes."""
+        return await ServerProbe(self)._probe_telegram_with_retry(
+            proxy_host, proxy_port, process
         )
-        last_detail = "SOCKS5 probe did not complete"
-        for attempt in range(5):
-            try:
-                succeeded, detail = await self._telegram_probe(
-                    proxy_host, proxy_port
-                )
-            except OSError as err:
-                succeeded = False
-                detail = f"{type(err).__name__}: {err}"
-
-            if succeeded:
-                return True, detail
-            last_detail = detail
-
-            if (
-                attempt == 2
-                or (process is not None and process.returncode is not None)
-                or not any(
-                    marker in detail.lower() for marker in transient_markers
-                )
-            ):
-                return False, detail
-
-            # OpenSSH may create its local listener before the authenticated
-            # transport is ready. Retry briefly without looping on permanent
-            # TLS, DNS, or authentication failures.
-            await asyncio.sleep(0.25 * (attempt + 1))
-
-        return False, last_detail
 
     async def _probe_server(
         self,
@@ -703,141 +669,13 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         known_hosts_file: str | None = None,
         handle_host_key_mismatch: bool = True,
     ) -> dict[str, Any]:
-        """Test SSH authentication and Telegram access through a temporary tunnel."""
-        started_at = time.perf_counter()
-        label = "Основной" if index == 0 else f"Резервный №{index}"
-        process: asyncio.subprocess.Process | None = None
-        result: dict[str, Any] = {
-            "host": host,
-            "label": label,
-            "priority": index + 1,
-            "ssh": False,
-            "telegram": False,
-            "state": "ssh_unreachable",
-            "detail": None,
-            "error_code": None,
-            "suggestion": None,
-            "technical_detail": None,
-            "telegram_probe_duration_ms": None,
-            "check_duration_ms": None,
-            "_host_key_error": None,
-        }
-        try:
-            probe_port = _free_local_port()
-            # A successful dynamic-forward startup proves SSH authentication too;
-            # avoid opening a second SSH connection for a separate "true" probe.
-            process = await self._start_forward(
-                host, "127.0.0.1", probe_port, known_hosts_file
-            )
-            ready, error = await self._wait_for_listener(
-                process, "127.0.0.1", probe_port
-            )
-            if not ready:
-                if handle_host_key_mismatch:
-                    await self._handle_host_key_mismatch(host, error)
-                else:
-                    result["_host_key_error"] = error
-                result["state"] = "socks_failed"
-                diagnostic = diagnose_ssh_error(
-                    error or "SSH SOCKS forwarding failed"
-                )
-                result.update(
-                    state=diagnostic["code"],
-                    detail=diagnostic["message"],
-                    error_code=diagnostic["code"],
-                    suggestion=diagnostic["suggestion"],
-                    technical_detail=diagnostic["technical_detail"],
-                )
-                return result
-
-            # A successful TCP connect is not enough: another process could
-            # have won the temporary-port bind race. Only probe Telegram when
-            # this exact SSH child owns the SOCKS listener inode.
-            owns_listener = await self.hass.async_add_executor_job(
-                process_owns_listener,
-                process.pid,
-                "127.0.0.1",
-                probe_port,
-            )
-            if not owns_listener:
-                owners = await self.hass.async_add_executor_job(
-                    find_listener_processes, "127.0.0.1", probe_port
-                )
-                owner_text = ", ".join(
-                    f"PID {item['pid']} ({item['command']})" for item in owners
-                )
-                diagnostic = diagnose_ssh_error(
-                    f"Temporary SOCKS endpoint 127.0.0.1:{probe_port} is already "
-                    f"in use; SSH PID {process.pid} does not own it; "
-                    f"listener: {owner_text or 'owner could not be identified'}"
-                )
-                result.update(
-                    state=diagnostic["code"],
-                    detail=diagnostic["message"],
-                    error_code=diagnostic["code"],
-                    suggestion=diagnostic["suggestion"],
-                    technical_detail=diagnostic["technical_detail"],
-                )
-                return result
-
-            result["ssh"] = True
-            probe_started = time.perf_counter()
-            telegram_ok, detail = await self._probe_telegram_with_retry(
-                "127.0.0.1", probe_port, process
-            )
-            result["telegram_probe_duration_ms"] = round(
-                (time.perf_counter() - probe_started) * 1000, 1
-            )
-            result["telegram"] = telegram_ok
-            result["state"] = (
-                "telegram_available" if telegram_ok else "telegram_unreachable"
-            )
-            if telegram_ok:
-                result["detail"] = detail
-            else:
-                diagnostic = diagnose_telegram_error(detail)
-                ssh_stderr = await self._forward_stderr_text(process)
-                if ssh_stderr:
-                    diagnostic["technical_detail"] = (
-                        f"{diagnostic['technical_detail']}\\nSSH client: {ssh_stderr}"
-                    )
-                result.update(
-                    state=diagnostic["code"],
-                    detail=diagnostic["message"],
-                    error_code=diagnostic["code"],
-                    suggestion=diagnostic["suggestion"],
-                    technical_detail=diagnostic["technical_detail"],
-                )
-            return result
-        except (OSError, subprocess.SubprocessError) as err:
-            if not handle_host_key_mismatch:
-                result["_host_key_error"] = f"{type(err).__name__}: {err}"
-            result["state"] = "socks_failed" if result["ssh"] else "ssh_unreachable"
-            diagnostic = diagnose_ssh_error(f"{type(err).__name__}: {err}")
-            result.update(
-                state=diagnostic["code"],
-                detail=diagnostic["message"],
-                error_code=diagnostic["code"],
-                suggestion=diagnostic["suggestion"],
-                technical_detail=diagnostic["technical_detail"],
-            )
-            return result
-        except Exception as err:  # noqa: BLE001 - expose unexpected probe failures
-            _LOGGER.exception("Unexpected error while probing VPS %s", host)
-            diagnostic = diagnose_internal_error("probe", f"{type(err).__name__}: {err}")
-            result.update(
-                state=diagnostic["code"],
-                detail=diagnostic["message"],
-                error_code=diagnostic["code"],
-                suggestion=diagnostic["suggestion"],
-                technical_detail=diagnostic["technical_detail"],
-            )
-            return result
-        finally:
-            await self._stop_process(process)
-            result["check_duration_ms"] = round(
-                (time.perf_counter() - started_at) * 1000, 1
-            )
+        """Delegate read-only VPS checks to the isolated temporary probe service."""
+        return await ServerProbe(self).async_probe(
+            host,
+            index,
+            known_hosts_file=known_hosts_file,
+            handle_host_key_mismatch=handle_host_key_mismatch,
+        )
 
     async def _check_active(self, host: str, index: int) -> dict[str, Any]:
         """Check the persistent tunnel without disturbing its SOCKS listener."""

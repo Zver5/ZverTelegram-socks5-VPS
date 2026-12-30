@@ -1084,19 +1084,14 @@ def test_temporary_probe_rejects_listener_not_owned_by_its_ssh_process(
     coordinator._start_forward = AsyncMock(return_value=process)
     coordinator._wait_for_listener = AsyncMock(return_value=(True, None))
     coordinator._handle_host_key_mismatch = AsyncMock()
-    coordinator._telegram_probe = AsyncMock(return_value=(True, "HTTP/1.1 200 OK"))
     coordinator._stop_process = AsyncMock()
-
-    monkeypatch.setattr(coordinator_module, "_free_local_port", lambda: 12345)
-    monkeypatch.setattr(
-        coordinator_module, "process_owns_listener", lambda *_args: False
-    )
-    monkeypatch.setattr(
-        coordinator_module,
-        "find_listener_processes",
-        lambda *_args: [{"pid": 999, "command": "foreign-proxy"}],
-    )
-
+    coordinator._telegram_probe = AsyncMock(return_value=(True, "HTTP/1.1 200 OK"))
+    probe_module = sys.modules[coordinator_module.ServerProbe.__module__]
+    monkeypatch.setattr(probe_module, "_free_local_port", lambda: 12345)
+    monkeypatch.setattr(probe_module, "process_owns_listener", lambda *_args: False)
+    monkeypatch.setattr(probe_module, "find_listener_processes", lambda *_args: [
+        {"pid": 999, "command": "foreign-proxy"}
+    ])
     result = asyncio.run(coordinator._probe_server("backup.example", 1))
 
     assert result["error_code"] == "socks_port_in_use"
@@ -1572,7 +1567,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 proxy_host: str, proxy_port: int
             ) -> tuple[bool, str]:
                 return await asyncio.to_thread(
-                    coordinator_module._probe_telegram_via_socks,
+                    coordinator_module.probe._probe_telegram_via_socks,
                     proxy_host,
                     proxy_port,
                     "127.0.0.1",
@@ -1597,7 +1592,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 allowed_probe = await probe_tls("127.0.0.1", socks_port)
                 assert allowed_probe[0] is True, allowed_probe
                 blocked_local_probe = await asyncio.to_thread(
-                    coordinator_module._probe_telegram_via_socks,
+                    coordinator_module.probe._probe_telegram_via_socks,
                     "127.0.0.1",
                     socks_port,
                     "127.0.0.1",
@@ -1607,7 +1602,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 assert blocked_local_probe[0] is False
                 assert blocked_local_probe[1]
                 blocked_probe = await asyncio.to_thread(
-                    coordinator_module._probe_telegram_via_socks,
+                    coordinator_module.probe._probe_telegram_via_socks,
                     "127.0.0.1",
                     socks_port,
                     "api.telegram.org",
@@ -1661,20 +1656,15 @@ def test_telegram_probe_retries_transient_socks_startup_failure(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
+    probe = coordinator_module.ServerProbe(coordinator)
     coordinator._telegram_probe = AsyncMock(
         side_effect=[
             ConnectionError("SOCKS5 peer closed during method negotiation"),
             (True, "SOCKS5 echo verified"),
         ]
     )
-    coordinator._probe_telegram_with_retry = types.MethodType(
-        coordinator_module.TunnelManagerCoordinator._probe_telegram_with_retry,
-        coordinator,
-    )
 
-    result = asyncio.run(
-        coordinator._probe_telegram_with_retry("127.0.0.1", 1081)
-    )
+    result = asyncio.run(probe._probe_telegram_with_retry("127.0.0.1", 1081))
 
     assert result == (True, "SOCKS5 echo verified")
     assert coordinator._telegram_probe.await_count == 2
@@ -1684,17 +1674,12 @@ def test_telegram_probe_does_not_retry_permanent_tls_failure(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
+    probe = coordinator_module.ServerProbe(coordinator)
     coordinator._telegram_probe = AsyncMock(
         return_value=(False, "TLS certificate verification failed")
     )
-    coordinator._probe_telegram_with_retry = types.MethodType(
-        coordinator_module.TunnelManagerCoordinator._probe_telegram_with_retry,
-        coordinator,
-    )
 
-    result = asyncio.run(
-        coordinator._probe_telegram_with_retry("127.0.0.1", 1081)
-    )
+    result = asyncio.run(probe._probe_telegram_with_retry("127.0.0.1", 1081))
 
     assert result == (False, "TLS certificate verification failed")
     coordinator._telegram_probe.assert_awaited_once()
@@ -1705,17 +1690,14 @@ def test_telegram_probe_stops_retrying_when_ssh_process_exits(
     coordinator_module: types.ModuleType,
 ) -> None:
     coordinator = _bare_coordinator(coordinator_module)
+    probe = coordinator_module.ServerProbe(coordinator)
     coordinator._telegram_probe = AsyncMock(
         side_effect=ConnectionError("SOCKS5 peer closed during method negotiation")
-    )
-    coordinator._probe_telegram_with_retry = types.MethodType(
-        coordinator_module.TunnelManagerCoordinator._probe_telegram_with_retry,
-        coordinator,
     )
     process = types.SimpleNamespace(returncode=255)
 
     result = asyncio.run(
-        coordinator._probe_telegram_with_retry("127.0.0.1", 1081, process)
+        probe._probe_telegram_with_retry("127.0.0.1", 1081, process)
     )
 
     assert result[0] is False
