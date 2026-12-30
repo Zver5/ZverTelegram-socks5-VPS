@@ -95,8 +95,8 @@ Diagnostics redacts список VPS и путь к приватному клю�
 2. **Миграция старых entity registry записей.** Новые per-VPS sensor IDs и host-key confirmation button IDs не зависят от позиции сервера. Для уже существующих установок остаётся отдельный вопрос миграции исторических записей entity registry: Home Assistant может хранить старые идентификаторы после обновления. Эту миграцию следует проверять на реальной копии registry и не удалять пользовательские сущности автоматически без однозначного соответствия.
 3. **Синхронные операции в async-контуре.** В `process.py` чтение `/proc`, ожидание завершения процесса и часть файловых операций синхронные. Нужно проверить каждый call site: часть уже выполняется через executor, поэтому переносить методы без анализа нельзя. Следующий шаг — измерить оставшиеся прямые вызовы и вынести только реально блокирующие операции, сохранив строгую сериализацию и безопасные проверки PID.
 
-5. **Тестовая матрица реальной среды.** CI уже запускает unit tests, Ruff, compileall, реальный OpenSSH integration test и Hassfest. Следующий уровень — HA-version matrix, IPv6 listener tests, restart/reload tests и fault injection для kill race, занятого порта и неудачного rollback.
-6. **Наблюдаемость.** Сейчас часть состояния агрегируется в один coordinator payload и sensor attributes. Полезно формализовать state model и документировать переходы, чтобы автоматизации не зависели от неявных строковых значений.
+4. **Тестовая матрица реальной среды.** CI уже запускает unit tests, Ruff, compileall, реальный OpenSSH integration test и Hassfest. Следующий уровень — HA-version matrix, IPv6 listener tests, restart/reload tests и fault injection для kill race, занятого порта и неудачного rollback.
+5. **Наблюдаемость.** Сейчас часть состояния агрегируется в один coordinator payload и sensor attributes. Полезно формализовать state model и документировать переходы, чтобы автоматизации не зависели от неявных строковых значений.
 
 Эти пункты — направления аудита, а не утверждение, что перечисленные сценарии уже сломаны. Изменять process lifecycle и failover следует только вместе с регрессионными тестами.
 
@@ -112,10 +112,20 @@ python -m compileall -q custom_components
 
 GitHub Actions дополнительно выполняет реальный OpenSSH dynamic-forwarding test и Hassfest. Перед релизом проверь все job-ы на конкретном commit, а не только общий статус предыдущего запуска.
 
-## 9. Ссылки
+## 9. Установка и публикация
+
+Для Home Assistant 2026.11 и новее интеграции устанавливаются через встроенный **Marketplace** (`Settings → Marketplace`). Если репозиторий ещё не включён в общий каталог, администратор добавляет его через **Add from link**. Для этого Marketplace требует подключение GitHub и публичный репозиторий с корневым `hacs.json` и README.
+
+В `hacs.json` сохранено историческое имя файла: начиная с Home Assistant 2026.11 его читает Marketplace. Это требование формата совместимости, а не указание устанавливать отдельную интеграцию HACS. Для Home Assistant 2026.10 и старее остаётся прежний способ установки через HACS.
+
+Ссылки на официальную документацию:
+- [Marketplace в Home Assistant](https://www.home-assistant.io/integrations/marketplace/)
+- [Добавление пользовательского репозитория](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
+- [Публикация пользовательской интеграции](https://developers.home-assistant.io/docs/creating_integration_index/)
+
+## 10. Ссылки на проект
 
 - [README (RU)](../README.md)
 - [README (EN)](../README_EN.md)
 - [CHANGELOG](../CHANGELOG.md)
 - [CI workflow](../.github/workflows/ci.yaml)
-- [Home Assistant custom integration documentation](https://developers.home-assistant.io/docs/creating_component_index/)
