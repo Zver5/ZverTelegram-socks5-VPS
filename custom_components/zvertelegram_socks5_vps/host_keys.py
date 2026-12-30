@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import os
 import re
 import shutil
@@ -185,6 +186,10 @@ def ensure_known_hosts_file(known_hosts_path: str | Path) -> None:
     except HostKeyUpdateError:
         raise
     except OSError as err:
+        if err.errno == errno.ELOOP:
+            raise HostKeyUpdateError(
+                "The integration known_hosts path must not be a symlink"
+            ) from err
         raise HostKeyUpdateError(
             f"Could not safely prepare the integration known_hosts file: {err}"
         ) from err
@@ -239,6 +244,10 @@ def replace_host_keys(
         except FileNotFoundError:
             source_fd = None
         except OSError as err:
+            if err.errno == errno.ELOOP:
+                raise HostKeyUpdateError(
+                    "The integration known_hosts path must not be a symlink"
+                ) from err
             raise HostKeyUpdateError(
                 f"The integration known_hosts path is not a safe regular file: {err}"
             ) from err
