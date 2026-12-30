@@ -7,6 +7,7 @@ import binascii
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from datetime import UTC, datetime
@@ -154,19 +155,40 @@ def scan_host_keys(host: str, port: int) -> tuple[list[str], list[str]]:
     return keys, sorted(fingerprints)
 
 
+def ensure_known_hosts_file(known_hosts_path: str | Path) -> None:
+    """Create/open the dedicated file without following a final-component symlink."""
+    requested_path = Path(known_hosts_path)
+    try:
+        requested_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent = requested_path.parent.resolve(strict=True)
+        if not parent.is_dir():
+            raise HostKeyUpdateError("The known_hosts parent path is not a directory")
+        path = parent / requested_path.name
+        flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise HostKeyUpdateError(
+                    "The integration known_hosts path is not a regular file"
+                )
+            os.fchmod(descriptor, 0o600)
+        finally:
+            os.close(descriptor)
+    except HostKeyUpdateError:
+        raise
+    except OSError as err:
+        raise HostKeyUpdateError(
+            f"Could not safely prepare the integration known_hosts file: {err}"
+        ) from err
+
+
 def replace_host_keys(
     known_hosts_path: str | Path,
     host: str,
     port: int,
     keys: list[str],
 ) -> str | None:
-    """Atomically replace only one VPS identity and back up the original file."""
-    path = Path(known_hosts_path)
-    if path.is_symlink():
-        raise HostKeyUpdateError("The integration known_hosts path must not be a symlink")
-    if path.exists() and not path.is_file():
-        raise HostKeyUpdateError("The integration known_hosts path is not a regular file")
-
+    """Atomically replace one VPS identity without following a known_hosts symlink."""
     canonical_keys = parse_host_keyscan_output("\n".join(keys), host, port)
     if not canonical_keys or len(canonical_keys) != len(set(keys)):
         raise HostKeyUpdateError("The candidate keys do not match the configured VPS")
@@ -175,20 +197,63 @@ def replace_host_keys(
     if ssh_keygen is None:
         raise HostKeyUpdateError("ssh-keygen is not installed")
 
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
-    os.close(descriptor)
-    temporary_path = Path(temporary_name)
-    backup_path: Path | None = None
-
+    requested_path = Path(known_hosts_path)
     try:
-        if path.exists():
-            shutil.copyfile(path, temporary_path)
-        else:
-            temporary_path.write_text("", encoding="utf-8")
-        temporary_path.chmod(0o600)
+        requested_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent = requested_path.parent.resolve(strict=True)
+        if not parent.is_dir():
+            raise HostKeyUpdateError("The known_hosts parent path is not a directory")
+        path = parent / requested_path.name
+        directory_fd = os.open(
+            parent,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
+        )
+    except HostKeyUpdateError:
+        raise
+    except OSError as err:
+        raise HostKeyUpdateError(f"Could not safely open known_hosts directory: {err}") from err
+
+    temporary_path: Path | None = None
+    backup_path: Path | None = None
+    backup_created = False
+    replaced = False
+    try:
+        original_content: bytes | None = None
+        try:
+            source_fd = os.open(
+                path.name,
+                os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=directory_fd,
+            )
+        except FileNotFoundError:
+            source_fd = None
+        except OSError as err:
+            raise HostKeyUpdateError(
+                f"The integration known_hosts path is not a safe regular file: {err}"
+            ) from err
+
+        if source_fd is not None:
+            try:
+                if not stat.S_ISREG(os.fstat(source_fd).st_mode):
+                    raise HostKeyUpdateError(
+                        "The integration known_hosts path is not a regular file"
+                    )
+                with os.fdopen(source_fd, "rb") as source:
+                    original_content = source.read()
+                source_fd = -1
+            finally:
+                if source_fd >= 0:
+                    os.close(source_fd)
+
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", suffix=".tmp", dir=parent
+        )
+        temporary_path = Path(temporary_name)
+        with os.fdopen(descriptor, "wb") as temporary:
+            temporary.write(original_content or b"")
+            temporary.flush()
+            os.fsync(temporary.fileno())
+            os.fchmod(temporary.fileno(), 0o600)
 
         try:
             removed = subprocess.run(
@@ -205,7 +270,9 @@ def replace_host_keys(
                 timeout=8,
             )
         except (OSError, subprocess.SubprocessError) as err:
-            raise HostKeyUpdateError(f"Could not remove the old host entry: {err}") from err
+            raise HostKeyUpdateError(
+                f"Could not remove the old host entry: {err}"
+            ) from err
         if removed.returncode != 0:
             detail = removed.stderr.strip()[-400:] or "ssh-keygen -R failed"
             raise HostKeyUpdateError(detail)
@@ -222,19 +289,54 @@ def replace_host_keys(
             stream.flush()
             os.fsync(stream.fileno())
 
-        if path.exists():
+        if original_content is not None:
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-            backup_path = path.with_name(f"{path.name}.before-host-key-update-{stamp}")
-            shutil.copy2(path, backup_path)
-            backup_path.chmod(0o600)
+            backup_name = f"{path.name}.before-host-key-update-{stamp}"
+            backup_fd = os.open(
+                backup_name,
+                os.O_WRONLY
+                | os.O_CREAT
+                | os.O_EXCL
+                | os.O_CLOEXEC
+                | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+                dir_fd=directory_fd,
+            )
+            backup_path = parent / backup_name
+            backup_created = True
+            try:
+                with os.fdopen(backup_fd, "wb") as backup:
+                    backup.write(original_content)
+                    backup.flush()
+                    os.fsync(backup.fileno())
+                    os.fchmod(backup.fileno(), 0o600)
+            except Exception:
+                backup_path.unlink(missing_ok=True)
+                backup_created = False
+                raise
 
-        temporary_path.chmod(0o600)
-        os.replace(temporary_path, path)
+        os.replace(
+            temporary_path.name,
+            path.name,
+            src_dir_fd=directory_fd,
+            dst_dir_fd=directory_fd,
+        )
+        os.fsync(directory_fd)
+        replaced = True
         return str(backup_path) if backup_path else None
+    except HostKeyUpdateError:
+        raise
     except (OSError, shutil.Error) as err:
         raise HostKeyUpdateError(f"Could not safely update known_hosts: {err}") from err
     finally:
-        try:
-            temporary_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if backup_created and not replaced and backup_path is not None:
+            try:
+                backup_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        os.close(directory_fd)
