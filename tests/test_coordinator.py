@@ -1678,7 +1678,7 @@ def test_manual_diagnostics_does_not_hold_tunnel_operation_lock(
         *,
         known_hosts_file: str | None = None,
         handle_host_key_mismatch: bool = True,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         diagnostic_paths.append(str(known_hosts_file))
         mismatch_flags.append(handle_host_key_mismatch)
         if index == 0:
