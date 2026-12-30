@@ -31,10 +31,6 @@ async def async_setup_entry(
     pending_hosts = {
         host for host in coordinator.servers if coordinator.has_pending_host_key(host)
     }
-    pending_unique_ids = {
-        host_key_button_unique_id(entry.entry_id, host) for host in pending_hosts
-    }
-
     registry = entity_registry.async_get(hass)
     entry_entities = [
         registered
@@ -55,12 +51,7 @@ async def async_setup_entry(
         )
         # Keep active stable IDs so custom entity_ids and history survive reloads.
         # Remove legacy index-based IDs and confirmations that are no longer pending.
-        confirmation_prefix = f"{entry.entry_id}_button_confirm_host_key_"
-        stale_confirmation = (
-            unique_id.startswith(confirmation_prefix)
-            and unique_id not in pending_unique_ids
-        )
-        if obsolete or stale_confirmation:
+        if obsolete or unique_id in stale_confirmation_ids:
             registry.async_remove(registered.entity_id)
 
     async_add_entities([
