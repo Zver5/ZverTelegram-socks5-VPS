@@ -1566,7 +1566,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 target_port,
                 ssl=server_context,
             )
-            target_port = int(tls_server.sockets[0].getsockname()[1])
+            assert int(tls_server.sockets[0].getsockname()[1]) == target_port
 
             async def probe_tls(
                 proxy_host: str, proxy_port: int
