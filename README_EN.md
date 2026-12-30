@@ -91,6 +91,8 @@ The Marketplace is built into Home Assistant. You do not need to install HACS or
 4. Find **ZverTelegram SOCKS5 VPS**, open its page, and select **Install**.
 5. Open the integration under **Settings → Devices & services** and complete setup. On a first install, an integration with a config flow normally loads without a restart. Follow a Repair if Home Assistant asks for one.
 
+The root `hacs.json` file intentionally keeps its historical filename: the Marketplace uses it as repository metadata. This does not mean that you need to install the old HACS integration.
+
 If the project becomes available in the public Marketplace catalog, you can find and install it through Search without adding the link manually.
 
 ### Home Assistant 2026.10 and older — HACS
