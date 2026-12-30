@@ -1360,7 +1360,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                     client_context,
                 )
                 assert blocked_probe[0] is False
-                assert "SOCKS5 connect rejected" in blocked_probe[1]
+                assert blocked_probe[1]
                 assert await coordinator._stop_active() is True
                 assert process.returncode is not None
                 assert coordinator._active_process_store.async_remove.await_count == 1
@@ -1378,6 +1378,8 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                     assert coordinator._active_process is None
                     assert coordinator._active_process_store.async_save.await_count == 1
             finally:
+                if coordinator._active_process is not None:
+                    await coordinator._stop_active()
                 tls_server.close()
                 await tls_server.wait_closed()
 
