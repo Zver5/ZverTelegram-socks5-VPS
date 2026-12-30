@@ -28,6 +28,7 @@ is_host_key_changed_error = _HOST_KEYS.is_host_key_changed_error
 parse_host_keyscan_output = _HOST_KEYS.parse_host_keyscan_output
 replace_host_keys = _HOST_KEYS.replace_host_keys
 scan_host_keys = _HOST_KEYS.scan_host_keys
+ensure_known_hosts_file = _HOST_KEYS.ensure_known_hosts_file
 
 
 def test_host_key_mismatch_detection_is_specific() -> None:
@@ -212,3 +213,66 @@ def test_replace_host_keys_preserves_original_when_ssh_keygen_fails(
 
     assert known_hosts.read_text(encoding="utf-8") == original
     assert list(tmp_path.glob("*.before-host-key-update-*")) == []
+
+
+
+def test_ensure_known_hosts_file_creates_private_regular_file(
+    tmp_path: Path,
+) -> None:
+    known_hosts = tmp_path / "nested" / "zvertelegram_known_hosts"
+
+    ensure_known_hosts_file(known_hosts)
+
+    assert known_hosts.is_file()
+    assert not known_hosts.is_symlink()
+    assert known_hosts.stat().st_mode & 0o777 == 0o600
+
+
+def test_ensure_known_hosts_file_refuses_symlink(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "outside"
+    target.write_text("do not modify", encoding="utf-8")
+    link = tmp_path / "known_hosts"
+    link.symlink_to(target)
+
+    with pytest.raises(HostKeyUpdateError):
+        ensure_known_hosts_file(link)
+
+    assert target.read_text(encoding="utf-8") == "do not modify"
+
+
+def test_replace_host_keys_refuses_non_regular_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    known_hosts = tmp_path / "known_hosts"
+    known_hosts.mkdir()
+    monkeypatch.setattr(
+        "tunnel_host_keys.shutil.which",
+        lambda _name: "/usr/bin/ssh-keygen",
+    )
+
+    with pytest.raises(HostKeyUpdateError, match="not a regular file"):
+        replace_host_keys(
+            known_hosts,
+            "192.0.2.10",
+            22,
+            ["192.0.2.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA=="],
+        )
+
+
+
+def test_ensure_known_hosts_file_refuses_hard_link(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "outside"
+    target.write_text("do not modify", encoding="utf-8")
+    known_hosts = tmp_path / "known_hosts"
+    known_hosts.hardlink_to(target)
+
+    with pytest.raises(HostKeyUpdateError, match="hard links"):
+        ensure_known_hosts_file(known_hosts)
+
+    assert target.read_text(encoding="utf-8") == "do not modify"
+    assert target.stat().st_mode & 0o777 != 0o600

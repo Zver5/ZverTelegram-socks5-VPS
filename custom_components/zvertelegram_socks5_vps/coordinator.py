@@ -45,6 +45,7 @@ from .diagnostics import (
 from .host_keys import (
     HostKeyScanError,
     HostKeyUpdateError,
+    ensure_known_hosts_file,
     is_host_key_changed_error,
     replace_host_keys,
     scan_host_keys,
@@ -340,12 +341,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
 
     async def _prepare_known_hosts(self) -> None:
-        """Create a dedicated persistent known_hosts file with safe permissions."""
-        path = Path(self.known_hosts)
-        await self.hass.async_add_executor_job(path.parent.mkdir, 0o700, True, True)
-        if not path.exists():
-            await self.hass.async_add_executor_job(path.touch, 0o600, True)
-        await self.hass.async_add_executor_job(path.chmod, 0o600)
+        """Create and validate the dedicated known_hosts file without following symlinks."""
+        await self.hass.async_add_executor_job(
+            ensure_known_hosts_file, self.known_hosts
+        )
 
     async def _start_forward(
         self,
