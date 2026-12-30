@@ -15,7 +15,10 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import TunnelManagerCoordinator
-from .entity_ids import host_key_button_unique_id
+from .entity_ids import (
+    host_key_button_unique_id,
+    obsolete_host_key_button_unique_ids,
+)
 
 
 async def async_setup_entry(
@@ -33,9 +36,17 @@ async def async_setup_entry(
     }
 
     registry = entity_registry.async_get(hass)
-    for registered in list(registry.entities.values()):
-        if registered.config_entry_id != entry.entry_id:
-            continue
+    entry_entities = [
+        registered
+        for registered in registry.entities.values()
+        if registered.config_entry_id == entry.entry_id
+    ]
+    stale_confirmation_ids = obsolete_host_key_button_unique_ids(
+        entry.entry_id,
+        (registered.unique_id for registered in entry_entities),
+        pending_hosts,
+    )
+    for registered in entry_entities:
         unique_id = registered.unique_id
         obsolete = (
             unique_id == f"{entry.entry_id}_button_check_now"
