@@ -5,11 +5,9 @@
 
 **ZverTelegram SOCKS5 VPS** is a Home Assistant custom integration that maintains a local SOCKS5 endpoint and automatically moves its SSH tunnel between a primary VPS and ordered backups when Telegram API connectivity is lost.
 
-It checks the complete route — SSH, SOCKS5, TLS, and an HTTPS request to Telegram API — distinguishing VPS reachability from actual Telegram connectivity through that server.
+It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTTPS — distinguishing SSH server reachability from actual Telegram API connectivity through that VPS.
 
 **Version:** 0.5.1 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
-
-The integration manages an SSH tunnel and checks more than SSH reachability: it performs an HTTPS/TLS request to `api.telegram.org` through SOCKS5. If the active VPS fails, it selects the next server that passes the complete check.
 
 | Property | Value |
 |---|---|
@@ -17,7 +15,9 @@ The integration manages an SSH tunnel and checks more than SSH reachability: it 
 | Home Assistant domain | `zvertelegram_socks5_vps` |
 | Default local endpoint | `127.0.0.1:1081` |
 | Transport | SSH dynamic forwarding / SOCKS5 / TCP |
-| Documentation | [Changelog](CHANGELOG.md) · [Русская версия](README.md) |
+| Documentation | [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md) · [Русская версия](README.md) |
+
+[![Open repository in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Zver5&repository=ZverTelegram-socks5-VPS&category=integration)
 
 > This is a separate integration with a new domain. Migration of config entries from the previous domain is not supported.
 
@@ -81,10 +81,24 @@ No Telegram Bot Token is required. The integration checks the API with a regular
 
 ## Installation
 
-### HACS
+### Home Assistant 2026.11 and newer — Marketplace
+
+The Marketplace is built into Home Assistant. You do not need to install HACS or another store component.
+
+1. Open **Settings → Marketplace**.
+2. Select **Add from link** in the upper-right corner.
+3. Enter `https://github.com/Zver5/ZverTelegram-socks5-VPS` and add the repository. Adding a custom repository requires connecting GitHub; the Marketplace only needs access to public repository data.
+4. Find **ZverTelegram SOCKS5 VPS**, open its page, and select **Install**.
+5. Open the integration under **Settings → Devices & services** and complete setup. On a first install, an integration with a config flow normally loads without a restart. Follow a Repair if Home Assistant asks for one.
+
+If the project becomes available in the public Marketplace catalog, you can find and install it through Search without adding the link manually.
+
+### Home Assistant 2026.10 and older — HACS
+
+Older Home Assistant releases use the previous HACS workflow:
 
 1. Open HACS → **Integrations**.
-2. Add `https://github.com/Zver5/ZverTelegram-socks5-VPS` as a custom repository in the **Integration** category.
+2. Use its menu to add `https://github.com/Zver5/ZverTelegram-socks5-VPS` as a custom repository of type **Integration**.
 3. Find **ZverTelegram SOCKS5 VPS**, install it, and restart Home Assistant.
 
 ### Manual
@@ -185,7 +199,7 @@ for f in /etc/ssh/ssh_host_*_key.pub; do
 done
 ```
 
-Before replacement, the integration scans the keys again and verifies that the fingerprints have not changed. Only its own `known_hosts` file is updated; the SSH add-on's `/data/.ssh/known_hosts` is not touched. If the original file exists, a backup is created before replacement.
+Before replacement, the integration scans the keys again and verifies that the fingerprints have not changed. Only its own `known_hosts` file is updated; the `known_hosts` file of a separate SSH app/service is not touched. If the original file exists, a backup is created before replacement.
 
 ### Process management
 
