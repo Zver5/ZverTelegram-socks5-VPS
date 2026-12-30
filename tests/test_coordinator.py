@@ -1701,7 +1701,7 @@ def test_telegram_probe_stops_retrying_when_ssh_process_exits(
     )
 
     assert result[0] is False
-    probe._telegram_probe.assert_awaited_once()
+    coordinator._telegram_probe.assert_awaited_once()
 
 
 def test_ssh_arguments_ignore_user_ssh_configuration(
