@@ -368,3 +368,25 @@ def test_selected_active_and_switching_states_are_exposed_separately() -> None:
     assert 'self._set_switch_state("error", host, detail)' in coordinator
     assert 'TunnelManagerSensor(coordinator, entry, "selected")' in sensor
     assert 'TunnelManagerSensor(coordinator, entry, "switch")' in sensor
+
+
+
+def test_manual_vps_diagnostics_sensor_is_registered_and_localised() -> None:
+    setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
+    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+    english = json.loads(
+        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
+    )
+    russian = json.loads(
+        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
+    )
+    assert "Platform.SENSOR" in setup
+    assert 'TunnelManagerSensor(coordinator, entry, "diagnostics")' in sensor
+    assert 'data.get("diagnostics", {}).get("state", "idle")' in sensor
+    assert '"diagnostics": dict(self._manual_diagnostics)' in coordinator
+    assert english["entity"]["sensor"]["diagnostics"]["state"]["running"] == "Running"
+    assert russian["entity"]["sensor"]["diagnostics"]["name"] == "Диагностика VPS"
+    assert set(english["entity"]["sensor"]["diagnostics"]["state"]) == set(
+        russian["entity"]["sensor"]["diagnostics"]["state"]
+    )

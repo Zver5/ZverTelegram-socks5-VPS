@@ -517,6 +517,43 @@
           "restoring": "Восстановление прежнего VPS",
           "error": "Ошибка переключения"
         }
+      },
+      "diagnostics": {
+        "name": "Диагностика VPS",
+        "state_attributes": {
+          "summary": {
+            "name": "Итог проверки"
+          },
+          "started_at": {
+            "name": "Начало проверки"
+          },
+          "last_checked": {
+            "name": "Последняя проверка"
+          },
+          "duration_ms": {
+            "name": "Длительность (мс)"
+          },
+          "completed": {
+            "name": "Проверено VPS"
+          },
+          "total": {
+            "name": "Всего VPS"
+          },
+          "current_host": {
+            "name": "Проверяется VPS"
+          },
+          "servers": {
+            "name": "Результаты по VPS"
+          }
+        },
+        "state": {
+          "idle": "Не запускалась",
+          "running": "Выполняется",
+          "success": "Все VPS доступны",
+          "partial": "Есть проблемы",
+          "failed": "Ошибка проверки",
+          "cancelled": "Отменена"
+        }
       }
     },
     "button": {
