@@ -12,6 +12,10 @@ class ServerStartBackoff:
         self._failures: dict[str, int] = {}
         self._retry_after: dict[str, float] = {}
 
+    def failure_count(self, host: str) -> int:
+        """Return the number of consecutive failed starts for one VPS."""
+        return self._failures.get(host, 0)
+
     def remaining(self, host: str, now: float | None = None) -> int:
         """Return the rounded-up retry delay in seconds."""
         retry_after = self._retry_after.get(host)

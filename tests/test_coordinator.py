@@ -131,9 +131,6 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator._consecutive_failures = 3
     coordinator._last_error_info = None
     coordinator._start_backoff = module.ServerStartBackoff()
-    # Keep legacy assertions readable while exercising the extracted policy.
-    coordinator._server_start_failures = coordinator._start_backoff._failures
-    coordinator._server_start_retry_after = coordinator._start_backoff._retry_after
     coordinator.check_interval = 30
     coordinator._primary_healthy_since = 123.0
     coordinator._shutdown = False
@@ -156,6 +153,66 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     return coordinator
 
 
+
+def test_production_constructor_backoff_state_survives_full_refresh(
+    coordinator_module: types.ModuleType,
+) -> None:
+    options = {
+        "servers": ["primary.example"],
+        "username": "root",
+        "private_key": "/config/ssh/test_key",
+        "socks_host": "127.0.0.1",
+        "socks_port": 1081,
+        "ssh_port": 22,
+        "check_interval": 30,
+    }
+    hass = types.SimpleNamespace(
+        config=types.SimpleNamespace(path=lambda filename: f"/config/{filename}")
+    )
+    entry = types.SimpleNamespace(
+        data=options,
+        options={},
+        entry_id="production-constructor-test",
+    )
+    coordinator = coordinator_module.TunnelManagerCoordinator(hass, entry)
+    coordinator._prepare_known_hosts = AsyncMock()
+    coordinator._update_outage_notification = AsyncMock()
+
+    healthy_status = {
+        "host": "primary.example",
+        "label": "Основной",
+        "priority": 1,
+        "ssh": True,
+        "telegram": True,
+        "state": "telegram_available",
+        "detail": "HTTP/1.1 200 OK",
+        "error_code": None,
+        "suggestion": None,
+        "technical_detail": None,
+        "telegram_probe_duration_ms": 10.0,
+        "check_duration_ms": 20.0,
+    }
+    coordinator._probe_server = AsyncMock(return_value=healthy_status)
+    coordinator._check_active = AsyncMock(return_value=healthy_status)
+
+    async def start_active(host: str) -> bool:
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(
+            returncode=None, pid=456
+        )
+        return True
+
+    coordinator._start_active = AsyncMock(side_effect=start_active)
+
+    data = asyncio.run(coordinator._async_update_data_locked())
+
+    assert data["status"] == "connected"
+    assert data["active_server"] == "primary.example"
+    assert data["servers"][0]["start_failures"] == 0
+    assert data["servers"][0]["start_retry_in_seconds"] == 0
+    coordinator._start_active.assert_awaited_once_with("primary.example")
+
+
 def test_automatic_start_backoff_grows_exponentially_and_is_bounded(
     coordinator_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -165,15 +222,12 @@ def test_automatic_start_backoff_grows_exponentially_and_is_bounded(
     expected_delays = [30, 60, 120, 240, 300, 300]
     for failure_count, expected_delay in enumerate(expected_delays, start=1):
         coordinator._record_start_failure("primary.example")
-        assert coordinator._server_start_failures["primary.example"] == failure_count
-        assert coordinator._server_start_retry_after["primary.example"] == (
-            100.0 + expected_delay
-        )
+        assert coordinator._start_backoff.failure_count("primary.example") == failure_count
         assert coordinator._start_retry_remaining("primary.example") == expected_delay
 
     coordinator._clear_start_failure("primary.example")
     assert coordinator._start_retry_remaining("primary.example") == 0
-    assert "primary.example" not in coordinator._server_start_failures
+    assert coordinator._start_backoff.failure_count("primary.example") == 0
 
 
 def test_local_socks_port_conflict_does_not_create_per_vps_backoff(
@@ -184,8 +238,8 @@ def test_local_socks_port_conflict_does_not_create_per_vps_backoff(
 
     coordinator._record_start_failure("primary.example")
 
-    assert coordinator._server_start_failures == {}
-    assert coordinator._server_start_retry_after == {}
+    assert coordinator._start_backoff.failure_count("primary.example") == 0
+    assert coordinator._start_retry_remaining("primary.example") == 0
 
 
 def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
@@ -286,8 +340,8 @@ def test_local_port_conflict_skips_useless_restore_and_server_backoff(
     assert asyncio.run(coordinator._switch_to("backup.example")) is False
 
     coordinator._start_active.assert_awaited_once_with("backup.example")
-    assert coordinator._server_start_failures == {}
-    assert coordinator._server_start_retry_after == {}
+    assert coordinator._start_backoff.failure_count("backup.example") == 0
+    assert coordinator._start_retry_remaining("backup.example") == 0
     assert coordinator._active_host is None
     assert coordinator._switch_state == "error"
     assert "активный туннель отсутствует" in coordinator._switch_detail
@@ -302,7 +356,9 @@ def test_automatic_switch_respects_retry_cooldown_but_manual_switch_bypasses_it(
     automatic._switch_to = types.MethodType(
         coordinator_module.TunnelManagerCoordinator._switch_to, automatic
     )
-    automatic._server_start_retry_after["backup.example"] = 130.0
+    automatic._start_backoff.record_failure(
+        "backup.example", base_delay=30, max_delay=300, now=100.0
+    )
     automatic._stop_active = AsyncMock(return_value=True)
     automatic._start_active = AsyncMock(return_value=True)
 
@@ -314,7 +370,9 @@ def test_automatic_switch_respects_retry_cooldown_but_manual_switch_bypasses_it(
     manual._switch_to = types.MethodType(
         coordinator_module.TunnelManagerCoordinator._switch_to, manual
     )
-    manual._server_start_retry_after["backup.example"] = 130.0
+    manual._start_backoff.record_failure(
+        "backup.example", base_delay=30, max_delay=300, now=100.0
+    )
 
     async def stop_active() -> bool:
         manual._active_host = None
@@ -1444,8 +1502,12 @@ def test_restart_tunnel_uses_active_then_manual_then_primary_vps(
     coordinator._last_error = None
     coordinator.socks_host = "127.0.0.1"
     coordinator.socks_port = 1081
-    coordinator._server_start_failures[expected_host] = 2
-    coordinator._server_start_retry_after[expected_host] = time.monotonic() + 120
+    coordinator._start_backoff.record_failure(
+        expected_host, base_delay=30, max_delay=300
+    )
+    coordinator._start_backoff.record_failure(
+        expected_host, base_delay=30, max_delay=300
+    )
 
     succeeded = asyncio.run(coordinator.async_restart_tunnel())
 
@@ -1453,7 +1515,7 @@ def test_restart_tunnel_uses_active_then_manual_then_primary_vps(
     coordinator._stop_active.assert_awaited_once_with()
     coordinator._start_active.assert_awaited_once_with(expected_host)
     coordinator.async_request_refresh.assert_awaited_once_with()
-    assert expected_host not in coordinator._server_start_failures
+    assert coordinator._start_backoff.failure_count(expected_host) == 0
     assert coordinator._start_retry_remaining(expected_host) == 0
 
 @pytest.mark.parametrize(
@@ -1550,10 +1612,8 @@ def test_failed_restore_records_backoff_for_both_vps(
     coordinator._start_active = AsyncMock(side_effect=fail_start)
 
     assert asyncio.run(coordinator._switch_to("backup.example")) is False
-    assert coordinator._server_start_failures == {
-        "backup.example": 1,
-        "primary.example": 1,
-    }
+    assert coordinator._start_backoff.failure_count("backup.example") == 1
+    assert coordinator._start_backoff.failure_count("primary.example") == 1
 
 
 def test_manual_tunnel_restart_records_backoff_when_start_fails(
@@ -1575,6 +1635,6 @@ def test_manual_tunnel_restart_records_backoff_when_start_fails(
 
     assert asyncio.run(coordinator.async_restart_tunnel()) is False
     coordinator._start_active.assert_awaited_once_with("backup.example")
-    assert coordinator._server_start_failures["backup.example"] == 1
+    assert coordinator._start_backoff.failure_count("backup.example") == 1
     assert coordinator._start_retry_remaining("backup.example") > 0
 
