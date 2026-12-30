@@ -47,6 +47,7 @@ from .host_keys import (
     HostKeyUpdateError,
     ensure_known_hosts_file,
     is_host_key_changed_error,
+    is_host_key_verification_error,
     replace_host_keys,
     scan_host_keys,
 )
@@ -305,7 +306,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dynamic_forward: str,
         known_hosts_file: str | None = None,
     ) -> list[str]:
-        """Build an SSH command using the selected TOFU known_hosts file."""
+        """Build an SSH command that refuses every untrusted host key."""
         return [
             "ssh",
             "-F",
@@ -322,7 +323,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "-o",
             "IdentitiesOnly=yes",
             "-o",
-            "StrictHostKeyChecking=accept-new",
+            "StrictHostKeyChecking=yes",
             "-o",
             f"UserKnownHostsFile={known_hosts_file or self.known_hosts}",
             "-o",
@@ -594,17 +595,22 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         host: str,
         fingerprints: list[str],
         note: str | None = None,
+        reason: str = "changed",
     ) -> None:
         """Show fingerprints and require an independent, explicit user check."""
         index = self.servers.index(host)
         role = "Основной VPS" if index == 0 else f"Резервный VPS №{index}"
         fingerprint_lines = "\n".join(f"- `{item}`" for item in fingerprints)
         prefix = f"{note}\n\n" if note else ""
+        if reason == "unknown":
+            finding = "SSH host key этого VPS ещё не сохранён в доверенном known_hosts."
+        else:
+            finding = "Для этого VPS обнаружено несовпадение с ранее сохранённым SSH host key."
         message = (
-            f"{prefix}Для **{role} — `{host}`** обнаружено несовпадение SSH host key.\n\n"
-            "Интеграция **не приняла новый ключ** и не меняла файл known_hosts. "
+            f"{prefix}Для **{role} — `{host}`** {finding}\n\n"
+            "Интеграция **не приняла ключ** и не меняла файл known_hosts. "
             "Подключение к этому VPS остаётся заблокированным.\n\n"
-            "**Отпечатки, полученные через ssh-keyscan:**\n"
+            "**Отпечатки, полученные через ssh-keyscan (сами по себе не являются доказательством подлинности):**\n"
             f"{fingerprint_lines}\n\n"
             "**Сверь их по независимому каналу** — через веб-консоль провайдера "
             "или консоль самого VPS, не через этот SSH-туннель. Выполни на VPS:\n\n"
@@ -613,7 +619,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "```\n\n"
             "Сравни fingerprint каждого типа ключа. Если отпечатки полностью совпадают, "
             f"нажми кнопку **«Подтвердить проверенный SSH-ключ: {host}»**. "
-            "Перед заменой интеграция повторно просканирует VPS и проверит, что отпечатки "
+            "Перед записью интеграция повторно просканирует VPS и проверит, что отпечатки "
             "не изменились. Будет сохранена резервная копия только файла "
             f"`{KNOWN_HOSTS_FILE}`; known_hosts SSH add-on не затрагивается."
         )
@@ -625,16 +631,18 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             host=host,
             fingerprints=fingerprints,
             server_role=role,
+            verification_reason=reason,
         )
 
     async def _handle_host_key_mismatch(self, host: str, detail: str | None) -> None:
-        """Collect candidate fingerprints without trusting or installing the keys."""
+        """Collect candidate fingerprints when OpenSSH refuses an untrusted key."""
         if (
             self._shutdown
             or host not in self.servers
-            or not is_host_key_changed_error(detail)
+            or not is_host_key_verification_error(detail)
         ):
             return
+        reason = "changed" if is_host_key_changed_error(detail) else "unknown"
         try:
             keys, fingerprints = await self.hass.async_add_executor_job(
                 scan_host_keys, host, self.ssh_port
@@ -643,13 +651,14 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._pending_host_keys.pop(host, None)
             self._publish_notification(
                 "host_key_scan_failed",
-                "Не удалось получить новый SSH fingerprint",
-                f"Для VPS `{host}` обнаружено несовпадение SSH host key, "
-                "но получить новый fingerprint не удалось. Старый known_hosts "
-                f"не изменён. Причина: `{err}`. Проверь доступность SSH-порта.",
+                "Не удалось получить SSH fingerprint",
+                f"Для VPS `{host}` не удалось получить candidate host keys. "
+                "Доверенный known_hosts не изменён. "
+                f"Причина: `{err}`. Проверь доступность SSH-порта.",
                 self._host_key_notification_id(host),
                 host=host,
                 scan_error=str(err),
+                verification_reason=reason,
             )
             return
 
@@ -657,10 +666,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_host_keys[host] = {
             "keys": keys,
             "fingerprints": fingerprints,
+            "reason": reason,
         }
-        if previous and previous.get("fingerprints") == fingerprints:
+        if (
+            previous
+            and previous.get("fingerprints") == fingerprints
+            and previous.get("reason", "changed") == reason
+        ):
             return
-        self._publish_host_key_pending(host, fingerprints)
+        self._publish_host_key_pending(host, fingerprints, reason=reason)
 
     async def _wait_for_listener(
         self,
@@ -1508,9 +1522,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             else:
                 if sorted(fresh_fingerprints) != sorted(pending["fingerprints"]):
+                    verification_reason = pending.get("reason", "changed")
                     self._pending_host_keys[host] = {
                         "keys": fresh_keys,
                         "fingerprints": fresh_fingerprints,
+                        "reason": verification_reason,
                     }
                     self._publish_host_key_pending(
                         host,
@@ -1519,6 +1535,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "Отпечатки изменились после показа уведомления. "
                             "Старое подтверждение отменено; проверь новые значения."
                         ),
+                        reason=verification_reason,
                     )
                 else:
                     try:
@@ -1607,8 +1624,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             try:
                 await self._prepare_known_hosts()
-                # OpenSSH may update known_hosts on first contact. A private
-                # snapshot avoids races with persistent SSH and key confirmation.
+                # StrictHostKeyChecking=yes keeps every probe read-only. A private
+                # snapshot still avoids races with persistent SSH and key confirmation.
                 with tempfile.TemporaryDirectory(
                     prefix="zvertelegram-diagnostics-"
                 ) as temp_dir:

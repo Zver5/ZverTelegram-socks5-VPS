@@ -42,6 +42,8 @@ HostKeyScanError = _HOST_KEYS.HostKeyScanError
 HostKeyUpdateError = _HOST_KEYS.HostKeyUpdateError
 host_key_alias = _HOST_KEYS.host_key_alias
 is_host_key_changed_error = _HOST_KEYS.is_host_key_changed_error
+is_host_key_unknown_error = _HOST_KEYS.is_host_key_unknown_error
+is_host_key_verification_error = _HOST_KEYS.is_host_key_verification_error
 parse_host_keyscan_output = _HOST_KEYS.parse_host_keyscan_output
 replace_host_keys = _HOST_KEYS.replace_host_keys
 scan_host_keys = _HOST_KEYS.scan_host_keys
@@ -55,6 +57,20 @@ def test_host_key_mismatch_detection_is_specific() -> None:
     )
     assert not is_host_key_changed_error("Permission denied (publickey).")
     assert not is_host_key_changed_error("Connection timed out")
+
+
+def test_unknown_first_contact_key_is_detected_separately_from_a_changed_key() -> None:
+    detail = (
+        "No ED25519 host key is known for vps.example and you have requested strict checking.\n"
+        "Host key verification failed."
+    )
+    assert is_host_key_unknown_error(detail)
+    assert is_host_key_verification_error(detail)
+    assert not is_host_key_changed_error(detail)
+    assert is_host_key_verification_error(
+        "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!"
+    )
+    assert not is_host_key_unknown_error("Permission denied (publickey).")
 
 
 def test_host_key_alias_uses_non_default_ssh_port() -> None:

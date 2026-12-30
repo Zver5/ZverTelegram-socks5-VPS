@@ -32,12 +32,23 @@ def host_key_alias(host: str, port: int) -> str:
 
 
 def is_host_key_changed_error(detail: str | None) -> bool:
-    """Recognise only an explicit OpenSSH host-identity mismatch."""
+    """Recognise an explicit mismatch with a previously trusted host key."""
     text = (detail or "").lower()
     return "remote host identification has changed" in text or (
         "host key verification failed" in text
         and ("offending" in text or "changed" in text)
     )
+
+
+def is_host_key_unknown_error(detail: str | None) -> bool:
+    """Recognise a first-contact key rejected by StrictHostKeyChecking=yes."""
+    text = (detail or "").lower()
+    return "host key is known for" in text and "strict checking" in text
+
+
+def is_host_key_verification_error(detail: str | None) -> bool:
+    """Return whether OpenSSH refused a host key because it is not trusted."""
+    return is_host_key_changed_error(detail) or is_host_key_unknown_error(detail)
 
 
 def parse_host_keyscan_output(output: str, host: str, port: int) -> list[str]:

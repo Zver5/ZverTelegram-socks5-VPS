@@ -172,6 +172,16 @@ def test_changed_host_key_is_security_error() -> None:
     assert "безопасности" in result["message"]
 
 
+def test_unknown_first_contact_host_key_requires_explicit_verification() -> None:
+    result = diagnose_ssh_error(
+        "No ED25519 host key is known for vps.example and you have requested strict checking. "
+        "Host key verification failed."
+    )
+    assert result["code"] == "ssh_host_key_unverified"
+    assert "не подтверждён" in result["message"]
+    assert "независимой консоли" in result["suggestion"]
+
+
 def test_private_key_format_error_is_specific() -> None:
     result = diagnose_ssh_error("Load key \"/config/key\": error in libcrypto")
     assert result["code"] == "ssh_key_invalid_format"

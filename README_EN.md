@@ -189,13 +189,13 @@ See the [least-privilege SSH setup guide](docs/ssh-server-setup.md) for a dedica
 
 ### Host-key verification
 
-On first connection, an unknown key is stored in a dedicated file, `/config/zvertelegram_socks5_vps_known_hosts`, using `accept-new` (TOFU). If a previously saved key changes, the connection is blocked; the new key is never accepted automatically.
+The integration uses `StrictHostKeyChecking=yes`: an unknown key on first contact is **never accepted automatically**. SSH is blocked, the integration obtains candidate fingerprints with `ssh-keyscan`, and a persistent Home Assistant notification displays them. The same flow is used when a previously trusted key changes. The dedicated file `/config/zvertelegram_socks5_vps_known_hosts` is not modified until explicit confirmation.
 
-Before confirming a changed key:
-1. Open the Home Assistant notification containing its SHA256 fingerprint.
-2. Obtain the VPS fingerprint through an independent channel, such as the provider web console.
-3. Compare every displayed key type.
-4. Press the confirmation button only if all fingerprints match.
+Before confirming a first-seen or changed key:
+1. Open the Home Assistant notification containing its SHA256 fingerprints.
+2. Obtain the VPS fingerprints through an independent channel, such as the provider web console.
+3. Compare every displayed key type. The `ssh-keyscan` output alone does not authenticate the server.
+4. Press the confirmation button only if all fingerprints match. The integration scans the keys again before writing them.
 
 On the VPS, inspect fingerprints with:
 
