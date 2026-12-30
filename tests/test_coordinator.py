@@ -1567,7 +1567,7 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
                 proxy_host: str, proxy_port: int
             ) -> tuple[bool, str]:
                 return await asyncio.to_thread(
-                    coordinator_module._probe_telegram_via_socks,
+                    coordinator_module.probe._probe_telegram_via_socks,
                     proxy_host,
                     proxy_port,
                     "127.0.0.1",
