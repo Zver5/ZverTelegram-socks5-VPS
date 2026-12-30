@@ -286,7 +286,10 @@ def test_host_key_confirmation_is_explicit_and_scoped_to_integration_file() -> N
     assert "scan_host_keys" in coordinator
     assert "self.known_hosts" in coordinator
     assert "/data/.ssh/known_hosts" not in coordinator
-    assert "StrictHostKeyChecking=accept-new" in coordinator
+    assert "StrictHostKeyChecking=yes" in coordinator
+    host_keys = (INTEGRATION / "host_keys.py").read_text(encoding="utf-8")
+    assert "is_host_key_unknown_error" in host_keys
+    assert "is_host_key_verification_error" in host_keys
 
 def test_brand_icon_is_present() -> None:
     # Home Assistant uses icon.png for both themes when no dark override exists.

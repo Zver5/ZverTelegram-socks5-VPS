@@ -1210,6 +1210,61 @@ def test_real_openssh_dynamic_forward_is_started_and_stopped(
         else:
             pytest.fail("The temporary OpenSSH server did not start")
 
+        first_contact = subprocess.run(
+            [
+                "ssh",
+                "-F",
+                "/dev/null",
+                "-N",
+                "-D",
+                f"127.0.0.1:{socks_port}",
+                "-i",
+                str(client_key),
+                "-p",
+                str(ssh_port),
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                f"UserKnownHostsFile={known_hosts}",
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=5",
+                f"{username}@127.0.0.1",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert first_contact.returncode != 0
+        assert "host key is known for" in first_contact.stderr.lower()
+        assert known_hosts.read_text(encoding="utf-8") == ""
+
+        scanned_host_key = subprocess.run(
+            [
+                "ssh-keyscan",
+                "-T",
+                "8",
+                "-p",
+                str(ssh_port),
+                "-t",
+                "ed25519",
+                "127.0.0.1",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert scanned_host_key.stdout.strip()
+        known_hosts.write_text(scanned_host_key.stdout, encoding="utf-8")
+        known_hosts.chmod(0o600)
+
         coordinator = _bare_coordinator(coordinator_module)
         coordinator.servers = ["127.0.0.1"]
         coordinator._active_host = None

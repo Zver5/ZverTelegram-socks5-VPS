@@ -131,6 +131,13 @@ def diagnose_ssh_error(detail: str | None) -> dict[str, str]:
     raw = (detail or "").strip()
     text = raw.lower()
 
+    if "host key is known for" in text and "strict checking" in text:
+        return _result(
+            "ssh_host_key_unverified",
+            "Первый SSH host key этого VPS ещё не подтверждён.",
+            "Сверь SHA256 fingerprint из уведомления с отпечатком из независимой консоли провайдера. Подтверждай ключ только при полном совпадении всех типов ключей.",
+            raw,
+        )
     if "remote host identification has changed" in text or (
         "host key verification failed" in text
         and ("offending" in text or "changed" in text)
