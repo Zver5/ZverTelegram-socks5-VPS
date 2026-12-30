@@ -305,6 +305,33 @@ def test_switch_to_backup_stops_old_tunnel_before_starting_new_one(
     coordinator._publish_notification.assert_called_once()
 
 
+def test_manual_preference_switch_is_not_counted_as_failover(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+
+    async def stop_old() -> bool:
+        coordinator._active_host = None
+        coordinator._active_process = None
+        return True
+
+    async def start_new(host: str) -> bool:
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(returncode=None, pid=456)
+        return True
+
+    coordinator._stop_active = AsyncMock(side_effect=stop_old)
+    coordinator._start_active = AsyncMock(side_effect=start_new)
+
+    assert asyncio.run(
+        coordinator._switch_to("backup.example", reason="manual_preference")
+    )
+    assert coordinator._switch_count == 1
+    assert coordinator._failover_count == 0
+    assert coordinator._last_switch_reason == "manual_preference"
+    assert coordinator._last_failover_reason is None
+
+
 def test_failed_failover_restores_previous_vps(
     coordinator_module: types.ModuleType,
 ) -> None:

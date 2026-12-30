@@ -1367,7 +1367,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if previous_host is not None and previous_host != host:
                 switched_at = datetime.now(UTC).isoformat()
                 self._switch_count += 1
-                if reason != "manual" and self.servers and host != self.servers[0]:
+                if (
+                    reason in {"automatic", "automatic_failover", "active_start_failed"}
+                    and self.servers
+                    and host != self.servers[0]
+                ):
                     self._failover_count += 1
                 self._last_switch = switched_at
                 self._last_switch_reason = reason
