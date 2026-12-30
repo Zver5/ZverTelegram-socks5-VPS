@@ -45,6 +45,7 @@ class _Runtime:
     def __init__(self) -> None:
         self.process = types.SimpleNamespace(pid=4242, returncode=None)
         self.hass = types.SimpleNamespace(async_add_executor_job=self._run_executor)
+        self._telegram_probe = AsyncMock(return_value=(True, "HTTP/1.1 200 OK"))
         self._start_forward = AsyncMock(return_value=self.process)
         self._wait_for_listener = AsyncMock(return_value=(True, None))
         self._stop_process = AsyncMock()
@@ -62,12 +63,6 @@ def test_server_probe_success_uses_temporary_forward_and_cleans_it_up(
     runtime = _Runtime()
     monkeypatch.setattr(probe_module, "_free_local_port", lambda: 23456)
     monkeypatch.setattr(probe_module, "process_owns_listener", lambda *args: True)
-    monkeypatch.setattr(
-        probe_module,
-        "_probe_telegram_via_socks",
-        lambda *args: (True, "HTTP/1.1 200 OK"),
-    )
-
     result = asyncio.run(probe_module.ServerProbe(runtime).async_probe(
         "vps.example", 0
     ))
@@ -80,6 +75,7 @@ def test_server_probe_success_uses_temporary_forward_and_cleans_it_up(
         "vps.example", "127.0.0.1", 23456, None
     )
     runtime._stop_process.assert_awaited_once_with(runtime.process)
+    runtime._telegram_probe.assert_awaited_once_with("127.0.0.1", 23456)
     runtime._handle_host_key_mismatch.assert_not_awaited()
 
 
@@ -116,12 +112,6 @@ def test_server_probe_checks_listener_ownership_before_telegram(
         "find_listener_processes",
         lambda *args: [{"pid": 99, "command": "unrelated-process"}],
     )
-    monkeypatch.setattr(
-        probe_module,
-        "_probe_telegram_via_socks",
-        lambda *args: (_ for _ in ()).throw(AssertionError("probe must not run")),
-    )
-
     result = asyncio.run(probe_module.ServerProbe(runtime).async_probe(
         "vps.example", 0
     ))
@@ -129,4 +119,5 @@ def test_server_probe_checks_listener_ownership_before_telegram(
     assert result["ssh"] is False
     assert result["telegram"] is False
     assert result["error_code"] == "socks_port_in_use"
+    runtime._telegram_probe.assert_not_awaited()
     runtime._stop_process.assert_awaited_once_with(runtime.process)
