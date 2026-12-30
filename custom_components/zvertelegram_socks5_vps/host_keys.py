@@ -158,13 +158,16 @@ def scan_host_keys(host: str, port: int) -> tuple[list[str], list[str]]:
 def ensure_known_hosts_file(known_hosts_path: str | Path) -> None:
     """Create/open the dedicated file without following a final-component symlink."""
     requested_path = Path(known_hosts_path)
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow is None:
+        raise HostKeyUpdateError("This platform does not support safe no-follow file access")
     try:
         requested_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         parent = requested_path.parent.resolve(strict=True)
         if not parent.is_dir():
             raise HostKeyUpdateError("The known_hosts parent path is not a directory")
         path = parent / requested_path.name
-        flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | nofollow
         descriptor = os.open(path, flags, 0o600)
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
@@ -198,6 +201,9 @@ def replace_host_keys(
         raise HostKeyUpdateError("ssh-keygen is not installed")
 
     requested_path = Path(known_hosts_path)
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow is None:
+        raise HostKeyUpdateError("This platform does not support safe no-follow file access")
     try:
         requested_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         parent = requested_path.parent.resolve(strict=True)
@@ -206,7 +212,7 @@ def replace_host_keys(
         path = parent / requested_path.name
         directory_fd = os.open(
             parent,
-            os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_CLOEXEC,
         )
     except HostKeyUpdateError:
         raise
@@ -222,7 +228,7 @@ def replace_host_keys(
         try:
             source_fd = os.open(
                 path.name,
-                os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0),
+                os.O_RDONLY | os.O_CLOEXEC | nofollow,
                 dir_fd=directory_fd,
             )
         except FileNotFoundError:
@@ -238,9 +244,10 @@ def replace_host_keys(
                     raise HostKeyUpdateError(
                         "The integration known_hosts path is not a regular file"
                     )
-                with os.fdopen(source_fd, "rb") as source:
-                    original_content = source.read()
+                source = os.fdopen(source_fd, "rb")
                 source_fd = -1
+                with source:
+                    original_content = source.read()
             finally:
                 if source_fd >= 0:
                     os.close(source_fd)
@@ -298,7 +305,7 @@ def replace_host_keys(
                 | os.O_CREAT
                 | os.O_EXCL
                 | os.O_CLOEXEC
-                | getattr(os, "O_NOFOLLOW", 0),
+                | nofollow,
                 0o600,
                 dir_fd=directory_fd,
             )
@@ -321,8 +328,8 @@ def replace_host_keys(
             src_dir_fd=directory_fd,
             dst_dir_fd=directory_fd,
         )
-        os.fsync(directory_fd)
         replaced = True
+        os.fsync(directory_fd)
         return str(backup_path) if backup_path else None
     except HostKeyUpdateError:
         raise
