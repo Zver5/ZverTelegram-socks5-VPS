@@ -42,7 +42,7 @@ def is_host_key_changed_error(detail: str | None) -> bool:
 
 def parse_host_keyscan_output(output: str, host: str, port: int) -> list[str]:
     """Keep only valid key records returned for this exact configured endpoint."""
-    normalised = _normalise_host(host)
+    normalised = normalize_ssh_host(host)
     aliases = {
         host.strip().casefold(),
         normalised.casefold(),
@@ -100,7 +100,7 @@ def scan_host_keys(host: str, port: int) -> tuple[list[str], list[str]]:
                 str(port),
                 "-t",
                 "ed25519,ecdsa,rsa",
-                _normalise_host(host),
+                normalize_ssh_host(host),
             ],
             check=False,
             capture_output=True,
