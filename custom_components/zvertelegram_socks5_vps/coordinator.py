@@ -337,11 +337,15 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 info.get("technical_detail", ""),
             )
         self._last_error_signature = signature
+            self._record_event("tunnel_error", self._last_error)
 
     def _clear_last_error(self) -> None:
         """Clear the current incident after a successful end-to-end probe."""
         if self._last_error_signature is not None:
             _LOGGER.info("Telegram SOCKS5 tunnel connectivity recovered")
+            self._record_event(
+                "tunnel_recovered", "Связь с Telegram через SOCKS5 восстановлена."
+            )
         self._last_error = None
         self._last_error_info = None
         self._last_error_signature = None
@@ -541,7 +545,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         if host:
             event["host"] = host[:253]
-        self._event_log = append_event_log(self._event_log, event)
+        self._event_log = append_event_log(getattr(self, "_event_log", []), event)
         if self.data is not None:
             self.async_set_updated_data({**self.data, "event_log": list(self._event_log)})
         create_task = getattr(self.hass, "async_create_task", None)
@@ -1393,7 +1397,14 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except Exception as err:  # noqa: BLE001 - notifications must not break tunnel checks
             _LOGGER.warning("Could not create persistent tunnel notification: %s", err)
-        self._record_event(event_type, title, extra.get("host") or extra.get("active_server"))
+        self._record_event(
+            event_type,
+            f"{title}: {message}",
+            extra.get("host")
+            or extra.get("target_server")
+            or extra.get("active_server")
+            or extra.get("previous_server"),
+        )
         self.hass.bus.async_fire(
             f"{DOMAIN}_notification",
             {
