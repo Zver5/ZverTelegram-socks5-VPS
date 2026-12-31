@@ -336,8 +336,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 info.get("suggestion", "Проверь журнал Home Assistant."),
                 info.get("technical_detail", ""),
             )
-        self._last_error_signature = signature
             self._record_event("tunnel_error", self._last_error)
+        self._last_error_signature = signature
 
     def _clear_last_error(self) -> None:
         """Clear the current incident after a successful end-to-end probe."""
