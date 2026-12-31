@@ -12,7 +12,9 @@ MODULE_PATH = (
     / "zvertelegram_socks5_vps"
     / "switch_history.py"
 )
-SPEC = importlib.util.spec_from_file_location("zvertelegram_switch_history", MODULE_PATH)
+SPEC = importlib.util.spec_from_file_location(
+    "zvertelegram_switch_history", MODULE_PATH
+)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
