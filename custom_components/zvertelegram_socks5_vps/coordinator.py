@@ -1788,6 +1788,14 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if host not in self.servers:
             _LOGGER.warning("Manual VPS switch rejected: %s is not configured", host)
             return False
+        if self.is_in_maintenance(host):
+            _LOGGER.warning("Manual VPS switch rejected: %s is in maintenance", host)
+            self._record_event(
+                "manual_switch_rejected",
+                "Ручное переключение отклонено: VPS находится в режиме обслуживания.",
+                host,
+            )
+            return False
 
         async with self._manual_switch_lock:
             async with self._operation_lock:
@@ -1892,6 +1900,19 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not self.servers:
                 return False
             primary = self.servers[0]
+            if self.is_in_maintenance(primary):
+                async with self._operation_lock:
+                    if self._shutdown:
+                        return False
+                    self._manual_server = None
+                    await self._async_save_preferences()
+                    self._record_event(
+                        "automatic_mode_enabled",
+                        "Автоматический выбор включён; основной VPS пока находится в обслуживании.",
+                        primary,
+                    )
+                await self.async_request_refresh()
+                return True
             async with self._operation_lock:
                 if self._shutdown or not self.servers or self.servers[0] != primary:
                     return False
@@ -1987,10 +2008,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._operation_lock:
             if self._shutdown:
                 return False
-            target = (
-                self._active_host
-                or (self._manual_server if self._manual_server in self.servers else None)
-                or (self.servers[0] if self.servers else None)
+            preferred_targets = [
+                self._active_host,
+                self._manual_server,
+                *self.servers,
+            ]
+            target = next(
+                (
+                    host for host in preferred_targets
+                    if host in self.servers and not self.is_in_maintenance(host)
+                ),
+                None,
             )
             stopped = await self._stop_active()
             restarted = False
@@ -2041,6 +2069,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     servers = tuple(self.servers)
                     active_host = self._active_host
                     active_process = self._active_process
+                    maintenance_hosts = set(self._maintenance_hosts)
                     known_hosts = self.known_hosts
 
             if wait_for_manual_switch:
@@ -2071,7 +2100,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for index, host in enumerate(servers):
                     if self._shutdown:
                         break
-                    if host in self._maintenance_hosts and host != active_host:
+                    if host in maintenance_hosts and host != active_host:
                         continue
                     if host == active_host and active_process_running:
                         # The active listener is checked against its real process
@@ -2182,6 +2211,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_probe_at = probe_at
         for item in statuses:
             host = item["host"]
+            if item.get("state") == "maintenance":
+                continue
             telemetry = self._server_telemetry.setdefault(host, {})
             telemetry["last_probe_at"] = probe_at
             if item.get("telegram"):
@@ -2213,6 +2244,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 )
                 if self._server_error_signatures.get(host) != signature:
+                    self._record_event(
+                        "vps_unavailable",
+                        f"{error_code}: {item.get('detail') or 'VPS недоступен.'}",
+                        host,
+                    )
                     _LOGGER.warning(
                         "VPS %s (%s) problem [%s]: %s Suggested action: %s Technical detail: %s",
                         item["label"],
@@ -2225,6 +2261,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._server_error_signatures[host] = signature
             elif host in self._server_error_signatures:
                 _LOGGER.info("VPS %s (%s) connectivity recovered", item["label"], host)
+                self._record_event(
+                    "vps_recovered", "Связь с VPS восстановлена.", host
+                )
                 self._server_error_signatures.pop(host, None)
 
         status_by_host = {item["host"]: item for item in statuses}
@@ -2240,7 +2279,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ]
             if self._manual_server and self._manual_server not in self._maintenance_hosts:
                 candidates = sorted(
-                    statuses,
+                    candidates,
                     key=lambda item: item["host"] != self._manual_server,
                 )
             for candidate in candidates:
