@@ -268,7 +268,8 @@
           "telegram_socks_rejected": "SOCKS5 rejected Telegram connection",
           "telegram_probe_failed": "Telegram connectivity check failed",
           "socks_failed": "SOCKS5 tunnel startup failed",
-          "unknown": "Unknown"
+          "unknown": "Unknown",
+          "maintenance": "In maintenance"
         }
       },
       "error": {
@@ -560,6 +561,26 @@
           "failed": "Check failed",
           "cancelled": "Cancelled"
         }
+      },
+      "journal": {
+        "name": "Event journal",
+        "state_attributes": {
+          "event_count": {
+            "name": "Event count"
+          },
+          "events": {
+            "name": "Recent events"
+          },
+          "last_event": {
+            "name": "Latest event"
+          },
+          "max_events": {
+            "name": "Maximum journal size"
+          }
+        },
+        "state": {
+          "empty": "No events"
+        }
       }
     },
     "button": {
@@ -576,6 +597,11 @@
     "select": {
       "vps_selection": {
         "name": "VPS selection"
+      }
+    },
+    "switch": {
+      "maintenance": {
+        "name": "Maintenance: {host}"
       }
     }
   }
