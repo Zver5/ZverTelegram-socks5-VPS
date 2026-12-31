@@ -130,9 +130,18 @@ def test_termination_handles_a_real_process_and_sigkill_escalation(
     code += "time.sleep(60)"
     child = subprocess.Popen([sys.executable, "-c", code])
     try:
-        if ignore_sigterm:
-            time.sleep(0.1)
-        identity = read_process_identity(child.pid)
+        # /proc/PID/cmdline may be empty briefly between fork and exec.
+        # Wait for the child to finish interpreter startup instead of making
+        # this process-identity test depend on scheduler timing.
+        deadline = time.monotonic() + 2.0
+        identity = None
+        while time.monotonic() < deadline:
+            identity = read_process_identity(child.pid)
+            if identity is not None:
+                break
+            if child.poll() is not None:
+                break
+            time.sleep(0.01)
         assert identity is not None
         assert terminate_managed_process(
             child.pid,
