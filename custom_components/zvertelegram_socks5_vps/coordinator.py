@@ -1337,13 +1337,16 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self, statuses: list[dict[str, Any]]
     ) -> None:
         """Notify when a non-active VPS fails two consecutive end-to-end checks."""
-        previous = set(self._backup_health_monitor.degraded_hosts)
+        monitor = getattr(self, "_backup_health_monitor", None)
+        if monitor is None:
+            return
+        previous = set(monitor.degraded_hosts)
         availability = {
             str(item["host"]): bool(item.get("telegram"))
             for item in statuses
             if item.get("host")
         }
-        degraded_hosts = self._backup_health_monitor.update(
+        degraded_hosts = monitor.update(
             self.servers, self._active_host, availability
         )
         if degraded_hosts == previous:
@@ -1360,7 +1363,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 detail = item.get("detail") or item.get("state") or "Нет данных"
                 suggestion = item.get("suggestion") or "Проверь журнал Home Assistant."
                 details.append(
-                    f"- \`{item['host']}\`: {detail}\n  Что проверить: {suggestion}"
+                    f"- {item['host']}: {detail}\n  Что проверить: {suggestion}"
                 )
             self._publish_notification(
                 "backup_vps_degraded",
@@ -1386,7 +1389,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Доступность резервных VPS восстановлена",
                 "Все ранее недоступные неактивные VPS снова проходят проверку "
                 "Telegram через SOCKS5.\n\n"
-                + "\n".join(f"- \`{host}\`" for host in recovered_servers),
+                + "\n".join(f"- {host}" for host in recovered_servers),
                 f"backup_recovered_{self.entry.entry_id}",
                 recovered_servers=recovered_servers,
             )
