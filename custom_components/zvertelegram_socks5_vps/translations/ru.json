@@ -268,7 +268,8 @@
           "telegram_socks_rejected": "SOCKS5 отклонил подключение к Telegram",
           "telegram_probe_failed": "Не удалось проверить доступность Telegram",
           "socks_failed": "Ошибка запуска SOCKS5-туннеля",
-          "unknown": "Неизвестно"
+          "unknown": "Неизвестно",
+          "maintenance": "На обслуживании"
         }
       },
       "error": {
