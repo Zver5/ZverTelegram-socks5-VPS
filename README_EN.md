@@ -7,11 +7,11 @@
 
 It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTTPS — distinguishing SSH server reachability from actual Telegram API connectivity through that VPS.
 
-**Version:** 0.6.2 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+**Version:** 0.6.3 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
 
 | Property | Value |
 |---|---|
-| Version | `0.6.2` |
+| Version | `0.6.3` |
 | Home Assistant domain | `zvertelegram_socks5_vps` |
 | Default local endpoint | `127.0.0.1:1081` |
 | Transport | SSH dynamic forwarding / SOCKS5 / TCP |
@@ -41,6 +41,8 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 - Primary and backup VPS servers in priority order.
 - End-to-end SSH → SOCKS5 → TLS/HTTPS → Telegram API checks.
 - Automatic failover after two consecutive failed checks.
+- Persistent history of the latest 20 successful VPS switches and failover counters, retained across Home Assistant restarts.
+- Backup VPS health monitoring with notifications when redundancy is degraded and when connectivity is restored.
 - Primary VPS gets priority again after five minutes of stable availability.
 - Bounded exponential backoff for automatic restarts of a VPS whose persistent tunnel startup keeps failing: from the health-check interval up to five minutes.
 - Manual VPS selection or Auto mode. **The manual preference is persisted across Home Assistant restarts.**
