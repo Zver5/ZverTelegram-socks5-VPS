@@ -2219,3 +2219,56 @@ def test_background_refresh_probes_standby_vps_outside_operation_lock(
         assert known_hosts.read_text(encoding="utf-8") == "persistent-host-key\\n"
 
     asyncio.run(exercise())
+
+def test_active_vps_maintenance_moves_tunnel_before_excluding_server(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._maintenance_hosts = set()
+    coordinator._async_save_preferences = AsyncMock()
+    coordinator.async_request_refresh = AsyncMock()
+    coordinator._probe_server = AsyncMock(
+        return_value={"telegram": True}
+    )
+
+    async def switch(host: str, reason: str) -> bool:
+        assert reason == "maintenance"
+        coordinator._active_host = host
+        coordinator._active_process = types.SimpleNamespace(returncode=None, pid=456)
+        return True
+
+    coordinator._switch_to = AsyncMock(side_effect=switch)
+
+    result = asyncio.run(
+        coordinator.async_set_maintenance("primary.example", True)
+    )
+
+    assert result is True
+    assert coordinator._active_host == "backup.example"
+    assert coordinator.is_in_maintenance("primary.example")
+    coordinator._switch_to.assert_awaited_once_with(
+        "backup.example", reason="maintenance"
+    )
+    coordinator._async_save_preferences.assert_awaited_once()
+    coordinator.async_request_refresh.assert_awaited_once()
+
+
+def test_active_vps_maintenance_is_rejected_without_healthy_replacement(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._maintenance_hosts = set()
+    coordinator._async_save_preferences = AsyncMock()
+    coordinator._probe_server = AsyncMock(
+        return_value={"telegram": False}
+    )
+
+    result = asyncio.run(
+        coordinator.async_set_maintenance("primary.example", True)
+    )
+
+    assert result is False
+    assert coordinator._active_host == "primary.example"
+    assert not coordinator.is_in_maintenance("primary.example")
+    coordinator._probe_server.assert_awaited_once()
+    coordinator._async_save_preferences.assert_not_awaited()
