@@ -116,6 +116,9 @@
           },
           "manual_server_preference": {
             "name": "VPS, выбранный вручную"
+          },
+          "recent_switches": {
+            "name": "Последние переключения VPS"
           }
         },
         "state": {
@@ -508,6 +511,9 @@
           },
           "failover_count": {
             "name": "Количество автоматических переключений"
+          },
+          "recent_switches": {
+            "name": "Последние переключения VPS"
           }
         },
         "state": {
