@@ -2253,6 +2253,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 item["state"],
             )
             host = item["host"]
+            if item.get("state") == "maintenance":
+                continue
             error_code = item.get("error_code")
             if error_code:
                 signature = "|".join(
