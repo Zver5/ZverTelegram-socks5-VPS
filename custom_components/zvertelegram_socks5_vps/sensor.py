@@ -35,6 +35,7 @@ async def async_setup_entry(
         TunnelManagerSensor(coordinator, entry, "telegram"),
         TunnelManagerSensor(coordinator, entry, "error"),
         TunnelManagerSensor(coordinator, entry, "diagnostics"),
+        TunnelManagerSensor(coordinator, entry, "journal"),
     ]
     entities.extend(
         TunnelManagerSensor(coordinator, entry, "server", index=index)
@@ -131,6 +132,7 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "switch": "mdi:swap-horizontal",
                 "error": "mdi:alert-circle-outline",
                 "diagnostics": "mdi:stethoscope",
+                "journal": "mdi:clipboard-text-clock",
                 "server": "mdi:server",
             }[sensor_type]
         # Keep every integration sensor grouped under the same Home Assistant device.
@@ -159,6 +161,9 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             return str(data.get("last_error") or "none")
         if self.sensor_type == "diagnostics":
             return str(data.get("diagnostics", {}).get("state", "idle"))
+        if self.sensor_type == "journal":
+            events = data.get("event_log", [])
+            return str(events[-1].get("timestamp", "empty")) if events else "empty"
         servers = data.get("servers", [])
         if self.index is None or self.index >= len(servers):
             return "unknown"
@@ -186,6 +191,8 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "failover_count": data.get("failover_count", 0),
                 "switch_count": data.get("switch_count", 0),
                 "recent_switches": data.get("switch_history", []),
+                "maintenance_servers": data.get("maintenance_servers", []),
+                "recent_events": data.get("event_log", []),
                 "last_switch": data.get("last_switch"),
                 "last_error": data.get("last_error"),
                 "last_error_code": data.get("last_error_code"),
@@ -239,6 +246,14 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "last_error_code": data.get("last_error_code"),
                 "last_error_suggestion": data.get("last_error_suggestion"),
             }
+        if self.sensor_type == "journal":
+            events = data.get("event_log", [])
+            return {
+                "event_count": len(events),
+                "events": events,
+                "last_event": events[-1] if events else None,
+                "max_events": 100,
+            }
         if self.sensor_type == "diagnostics":
             diagnostic = data.get("diagnostics", {})
             current_host = diagnostic.get("current_host")
@@ -270,4 +285,8 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
         servers = data.get("servers", [])
         if self.index is None or self.index >= len(servers):
             return {}
-        return safe_server_diagnostic(servers[self.index], self.index)
+        diagnostic = safe_server_diagnostic(servers[self.index], self.index)
+        diagnostic["maintenance"] = self.coordinator.is_in_maintenance(
+            self.coordinator.servers[self.index]
+        )
+        return diagnostic
