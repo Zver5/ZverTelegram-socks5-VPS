@@ -161,6 +161,18 @@ If a VPS passes its probe but the persistent tunnel cannot be started, automatic
 
 The local SOCKS5 port remains fixed. Switching VPS may briefly interrupt connections, but the client endpoint does not change.
 
+## VPS maintenance mode
+
+Each configured VPS has its own **Maintenance: VPS address** switch. When enabled, that server is excluded from automatic selection, background health checks, and backup-degradation monitoring. Its configuration is retained. Manual selection of a VPS in maintenance is rejected.
+
+If the VPS being placed into maintenance currently carries the active tunnel, the integration first probes the other configured servers and moves the persistent SOCKS5 tunnel to a healthy alternative. If no replacement passes the end-to-end check, maintenance is rejected and the active tunnel is left untouched. Turning maintenance off returns the VPS to automatic selection and background checks.
+
+Maintenance preferences survive Home Assistant restarts. The manual **Check all VPS** action can still explicitly probe servers in maintenance.
+
+## Event journal
+
+The **Event journal** sensor exposes up to the latest 100 events and restores them after Home Assistant restarts. It records VPS switches, failed manual operations, maintenance changes, VPS availability transitions, backup degradation/recovery notifications, and tunnel restart/outage events. Its `events` and `last_event` attributes provide the journal; the existing successful-switch history remains separate.
+
 ## Entities and controls
 
 All integration entities are grouped under one Home Assistant device.
