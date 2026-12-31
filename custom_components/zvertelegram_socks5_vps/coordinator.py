@@ -59,6 +59,7 @@ from .process import (
 )
 from .retry import ServerStartBackoff
 from .server_probe import ServerProbe
+from .switch_history import append_switch_event, normalize_switch_history
 
 _LOGGER = logging.getLogger(__name__)
 FAILOVER_FAILURES = 2
@@ -108,6 +109,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._preferences_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_preferences"
         )
+        self._switch_history_store = Store(
+            hass, 1, f"{DOMAIN}_{entry.entry_id}_switch_history"
+        )
         self._active_process_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_active_process"
         )
@@ -134,6 +138,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_recovery_at: str | None = None
         self._last_recovery_duration_seconds: float | None = None
         self._server_telemetry: dict[str, dict[str, Any]] = {}
+        self._switch_history: list[dict[str, str]] = []
         self._switch_state = "idle"
         self._switch_target: str | None = None
         self._switch_detail: str | None = None
@@ -369,6 +374,45 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(stored, dict):
             host = stored.get("manual_server")
             self._manual_server = host if host in self.servers else None
+
+        history_record = await self._switch_history_store.async_load()
+        if isinstance(history_record, dict):
+            self._switch_history = normalize_switch_history(
+                history_record.get("events")
+            )
+            for field in ("switch_count", "failover_count"):
+                value = history_record.get(field)
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value >= 0
+                ):
+                    setattr(self, f"_{field}", value)
+            for field in (
+                "last_switch",
+                "last_switch_reason",
+                "last_switch_from",
+                "last_switch_to",
+                "last_failover_reason",
+                "last_failover_from",
+                "last_failover_to",
+                "last_failover_at",
+            ):
+                value = history_record.get(field)
+                if isinstance(value, str) and value:
+                    setattr(self, f"_{field}", value)
+
+            if self._switch_history:
+                latest = self._switch_history[-1]
+                self._last_switch = self._last_switch or latest["timestamp"]
+                self._last_switch_from = (
+                    self._last_switch_from or latest["from_server"]
+                )
+                self._last_switch_to = self._last_switch_to or latest["to_server"]
+                self._last_switch_reason = (
+                    self._last_switch_reason or latest["reason"]
+                )
+
         await self._recover_stale_active_process()
 
     async def _recover_stale_active_process(self) -> bool:
@@ -454,6 +498,30 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_save_preferences(self) -> None:
         """Persist the selector choice independently of transient connection health."""
         await self._preferences_store.async_save({"manual_server": self._manual_server})
+
+    async def _async_save_switch_history(self) -> None:
+        """Persist switch counters and a bounded history without affecting failover."""
+        store = getattr(self, "_switch_history_store", None)
+        if store is None:
+            return
+        try:
+            await store.async_save(
+                {
+                    "switch_count": self._switch_count,
+                    "failover_count": self._failover_count,
+                    "last_switch": self._last_switch,
+                    "last_switch_reason": self._last_switch_reason,
+                    "last_switch_from": self._last_switch_from,
+                    "last_switch_to": self._last_switch_to,
+                    "last_failover_reason": self._last_failover_reason,
+                    "last_failover_from": self._last_failover_from,
+                    "last_failover_to": self._last_failover_to,
+                    "last_failover_at": self._last_failover_at,
+                    "events": self._switch_history,
+                }
+            )
+        except Exception:  # noqa: BLE001 - persistence must not break tunnel failover
+            _LOGGER.exception("Could not persist VPS switch history")
 
     def has_pending_host_key(self, host: str) -> bool:
         """Return whether this VPS has an unconfirmed candidate host key."""
@@ -1081,6 +1149,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._last_failover_from = previous_host
                     self._last_failover_to = host
                     self._last_failover_reason = failure_reason or reason
+                self._switch_history = append_switch_event(
+                    getattr(self, "_switch_history", []),
+                    {
+                        "timestamp": switched_at,
+                        "from_server": previous_host,
+                        "to_server": host,
+                        "reason": reason,
+                        "failure_reason": failure_reason or "",
+                    },
+                )
+                await self._async_save_switch_history()
             self._consecutive_failures = 0
             self._primary_healthy_since = None
             self._set_switch_state("idle")
@@ -2181,6 +2260,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "failover_count": self._failover_count,
             "switch_count": self._switch_count,
             "last_switch": self._last_switch,
+            "switch_history": list(getattr(self, "_switch_history", [])),
             "last_switch_reason": self._last_switch_reason,
             "last_switch_from": self._last_switch_from,
             "last_switch_to": self._last_switch_to,

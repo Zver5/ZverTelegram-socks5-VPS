@@ -185,6 +185,7 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "consecutive_failures": data.get("consecutive_failures", 0),
                 "failover_count": data.get("failover_count", 0),
                 "switch_count": data.get("switch_count", 0),
+                "recent_switches": data.get("switch_history", []),
                 "last_switch": data.get("last_switch"),
                 "last_error": data.get("last_error"),
                 "last_error_code": data.get("last_error_code"),
@@ -219,6 +220,7 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "tunnel_running": data.get("tunnel_running", False),
                 "last_switch": data.get("last_switch"),
                 "switch_count": data.get("switch_count", 0),
+                "recent_switches": data.get("switch_history", []),
                 "failover_count": data.get("failover_count", 0),
             }
         if self.sensor_type == "active":
