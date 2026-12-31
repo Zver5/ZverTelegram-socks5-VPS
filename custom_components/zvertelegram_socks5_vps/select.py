@@ -47,7 +47,13 @@ class VpsSelection(CoordinatorEntity[TunnelManagerCoordinator], SelectEntity):
     @property
     def options(self) -> list[str]:
         """Offer automatic mode followed by every configured VPS."""
-        return [AUTO_OPTION, *self.coordinator.servers]
+        return [
+            AUTO_OPTION,
+            *(
+                host for host in self.coordinator.servers
+                if not self.coordinator.is_in_maintenance(host)
+            ),
+        ]
 
     @property
     def current_option(self) -> str:

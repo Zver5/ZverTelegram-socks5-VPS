@@ -63,7 +63,7 @@ def integration_module(monkeypatch: pytest.MonkeyPatch) -> tuple[types.ModuleTyp
     core.HomeAssistant = type("HomeAssistant", (), {})
     const = types.ModuleType("homeassistant.const")
     const.Platform = types.SimpleNamespace(
-        SENSOR="sensor", BUTTON="button", SELECT="select"
+        SENSOR="sensor", BUTTON="button", SELECT="select", SWITCH="switch"
     )
     exceptions = types.ModuleType("homeassistant.exceptions")
     exceptions.ConfigEntryNotReady = type("ConfigEntryNotReady", (Exception,), {})
