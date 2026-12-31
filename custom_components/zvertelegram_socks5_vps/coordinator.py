@@ -591,6 +591,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                 or host != self._active_host
                             ):
                                 return False
+                            host_key_error = probe.get("_host_key_error")
+                            if host_key_error:
+                                await self._handle_host_key_mismatch(
+                                    candidate, host_key_error
+                                )
                             if probe.get("telegram"):
                                 replacement_found = await self._switch_to(
                                     candidate, reason="maintenance"
@@ -1306,6 +1311,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "active_start_failed": "ошибка запуска активного туннеля",
                     "automatic_failover": "активный VPS недоступен",
                     "automatic": "автоматический выбор",
+                    "maintenance": "перевод другого VPS в обслуживание",
                 }
                 self._publish_notification(
                     "vps_switched",
@@ -1811,6 +1817,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._manual_switch_lock:
             async with self._operation_lock:
                 if self._shutdown or host not in self.servers:
+                    return False
+                if self.is_in_maintenance(host):
                     return False
                 self._manual_switch_generation += 1
                 manual_switch_generation = self._manual_switch_generation
