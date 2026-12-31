@@ -168,6 +168,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._manual_diagnostics_lock = asyncio.Lock()
         self._outage_tracker = TunnelOutageTracker(threshold_seconds=600)
         self._backup_health_monitor = BackupHealthMonitor(failure_threshold=2)
+        self._backup_notification_initialized = False
         # Candidate host keys stay in memory until a user verifies the fingerprints
         # out of band and explicitly presses the per-VPS confirmation button.
         self._pending_host_keys: dict[str, dict[str, Any]] = {}
@@ -1349,11 +1350,16 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         degraded_hosts = monitor.update(
             self.servers, self._active_host, availability
         )
-        if degraded_hosts == previous:
-            return
-
         degraded_id = f"{DOMAIN}_backup_degraded_{self.entry.entry_id}"
         recovered_id = f"{DOMAIN}_backup_recovered_{self.entry.entry_id}"
+        if not getattr(self, "_backup_notification_initialized", False):
+            self._backup_notification_initialized = True
+            if not degraded_hosts:
+                # A persistent alert may outlive a Home Assistant restart. Clear
+                # it after the first healthy startup probe, before tracking anew.
+                persistent_notification.async_dismiss(self.hass, degraded_id)
+        if degraded_hosts == previous:
+            return
         if degraded_hosts:
             persistent_notification.async_dismiss(self.hass, recovered_id)
             details = []
@@ -1382,17 +1388,20 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         persistent_notification.async_dismiss(self.hass, degraded_id)
         if previous:
             recovered_servers = [
-                host for host in self.servers if host in previous
+                host
+                for host in self.servers
+                if host in previous and availability.get(host, False)
             ]
-            self._publish_notification(
-                "backup_vps_recovered",
-                "Доступность резервных VPS восстановлена",
-                "Все ранее недоступные неактивные VPS снова проходят проверку "
-                "Telegram через SOCKS5.\n\n"
-                + "\n".join(f"- {host}" for host in recovered_servers),
-                f"backup_recovered_{self.entry.entry_id}",
-                recovered_servers=recovered_servers,
-            )
+            if recovered_servers:
+                self._publish_notification(
+                    "backup_vps_recovered",
+                    "Доступность резервных VPS восстановлена",
+                    "Ранее недоступные неактивные VPS снова проходят проверку "
+                    "Telegram через SOCKS5.\n\n"
+                    + "\n".join(f"- {host}" for host in recovered_servers),
+                    f"backup_recovered_{self.entry.entry_id}",
+                    recovered_servers=recovered_servers,
+                )
 
     async def async_confirm_host_key(self, host: str) -> bool:
         """Install a user-verified host key, back up known_hosts, and retry the VPS."""
