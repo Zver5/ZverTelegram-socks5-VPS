@@ -2636,6 +2636,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # for their temporary SSH child to finish before unload returns.
                     async with self._manual_switch_lock:
                         pass
+                    if getattr(self, "_event_log_store", None) is not None:
+                        await self._async_save_event_log()
             return
 
         # Do not repeat the parent shutdown, but retry process cleanup. This matters
@@ -2646,6 +2648,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finally:
             async with self._manual_switch_lock:
                 pass
+            if getattr(self, "_event_log_store", None) is not None:
+                await self._async_save_event_log()
 
     async def async_stop(self) -> None:
         """Stop the managed SSH tunnel during config-entry unload."""
