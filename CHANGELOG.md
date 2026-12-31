@@ -2,21 +2,22 @@
 
 ## 0.6.1
 
-### SSH security and forwarding restrictions
+### Защита SSH и ограничения forwarding
 
-- Tightened the real OpenSSH integration test to verify an exact `PermitOpen` destination rather than a wildcard port range.
-- Added negative forwarding checks: a different local destination port and an external Telegram API destination are rejected by the test SSH account, while the explicitly allowed destination succeeds.
-- Kept the production SSH policy restricted to `api.telegram.org:443` through both sshd `PermitOpen` and the per-key `authorized_keys` `permitopen` option.
+- Ужесточён интеграционный тест с настоящим OpenSSH: теперь он проверяет точное назначение `PermitOpen`, а не разрешение диапазона портов.
+- Добавлены отрицательные проверки forwarding: тестовая SSH-учётная запись отклоняет другой локальный порт назначения и внешнее назначение Telegram API; разрешённое назначение успешно работает.
+- Политика SSH на VPS ограничивает TCP-forwarding адресом `api.telegram.org:443` одновременно через `PermitOpen` в sshd и параметр `permitopen` для ключа в `authorized_keys`.
 
-### SSH account provisioning
+### Создание ограниченной SSH-учётной записи
 
-- Updated the Russian and English VPS setup guide to avoid leaving the `telegram-socks` account with a locked password on systems where sshd rejects locked accounts before public-key authentication.
-- The guide provisions an unknown random password without displaying or storing it in shell history. SSH password and keyboard-interactive authentication remain disabled; public-key authentication is required and the account retains `/usr/sbin/nologin`, no sudo, and forwarding-only access.
+- Исправлена инструкция настройки VPS для систем, в которых sshd отклоняет учётные записи с заблокированным паролем ещё до проверки SSH-ключа.
+- Для пользователя `telegram-socks` задаётся неизвестный случайный пароль: он не выводится и не сохраняется в истории команд. При этом парольная и keyboard-interactive аутентификация SSH отключены — разрешён только вход по публичному ключу.
+- Учётная запись по-прежнему использует `/usr/sbin/nologin`, не имеет sudo и ограничена только необходимым TCP-forwarding.
 
-### Documentation and validation
+### Документация и проверки
 
-- Updated the architecture guide to describe the v0.6.0 implementation, strict first-contact host-key verification, process ownership checks, diagnostics redaction, telemetry, and current CI coverage.
-- CI passed on Python 3.14 and 3.14.2, Home Assistant validation, and the real OpenSSH integration test.
+- Обновлено техническое описание архитектуры: отражены реализация v0.6.0, обязательное подтверждение host key при первом подключении, проверка принадлежности процессов, очистка диагностических данных и телеметрия.
+- Успешно прошли проверки CI: Python 3.14 и 3.14.2, валидация Home Assistant и интеграционный тест с настоящим OpenSSH.
 
 ## 0.6.0
 
