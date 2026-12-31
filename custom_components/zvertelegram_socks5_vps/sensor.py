@@ -192,7 +192,6 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "switch_count": data.get("switch_count", 0),
                 "recent_switches": data.get("switch_history", []),
                 "maintenance_servers": data.get("maintenance_servers", []),
-                "recent_events": data.get("event_log", []),
                 "last_switch": data.get("last_switch"),
                 "last_error": data.get("last_error"),
                 "last_error_code": data.get("last_error_code"),
