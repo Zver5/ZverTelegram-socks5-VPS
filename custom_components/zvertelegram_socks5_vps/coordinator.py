@@ -35,6 +35,7 @@ from .const import (
     DOMAIN,
     KNOWN_HOSTS_FILE,
 )
+from .event_journal import append_event_log, normalize_event_log
 from .diagnostics import (
     diagnose_internal_error,
     diagnose_ssh_error,
@@ -110,6 +111,12 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._preferences_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_preferences"
         )
+        self._event_log_store = Store(
+            hass, 1, f"{DOMAIN}_{entry.entry_id}_event_log"
+        )
+        self._event_log: list[dict[str, str]] = []
+        self._event_log_save_lock = asyncio.Lock()
+        self._maintenance_hosts: set[str] = set()
         self._switch_history_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_switch_history"
         )
@@ -377,6 +384,18 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(stored, dict):
             host = stored.get("manual_server")
             self._manual_server = host if host in self.servers else None
+            maintenance_hosts = stored.get("maintenance_hosts", [])
+            if isinstance(maintenance_hosts, list):
+                self._maintenance_hosts = {
+                    host for host in maintenance_hosts
+                    if isinstance(host, str) and host in self.servers
+                }
+            if self._manual_server in self._maintenance_hosts:
+                self._manual_server = None
+
+        journal_record = await self._event_log_store.async_load()
+        if isinstance(journal_record, dict):
+            self._event_log = normalize_event_log(journal_record.get("events"))
 
         history_record = await self._switch_history_store.async_load()
         if isinstance(history_record, dict):
@@ -499,8 +518,115 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
 
     async def _async_save_preferences(self) -> None:
-        """Persist the selector choice independently of transient connection health."""
-        await self._preferences_store.async_save({"manual_server": self._manual_server})
+        """Persist selection and per-VPS maintenance preferences."""
+        await self._preferences_store.async_save(
+            {
+                "manual_server": self._manual_server,
+                "maintenance_hosts": sorted(self._maintenance_hosts),
+            }
+        )
+
+    def is_in_maintenance(self, host: str) -> bool:
+        """Return whether a configured VPS is temporarily excluded."""
+        return host in self._maintenance_hosts
+
+    def _record_event(
+        self, event_type: str, message: str, host: str | None = None
+    ) -> None:
+        """Append a safe journal event and schedule best-effort persistence."""
+        event: dict[str, str] = {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "type": event_type[:64],
+            "message": message[:253],
+        }
+        if host:
+            event["host"] = host[:253]
+        self._event_log = append_event_log(self._event_log, event)
+        if self.data is not None:
+            self.async_set_updated_data({**self.data, "event_log": list(self._event_log)})
+        create_task = getattr(self.hass, "async_create_task", None)
+        if callable(create_task):
+            create_task(self._async_save_event_log())
+
+    async def _async_save_event_log(self) -> None:
+        """Persist the latest bounded journal snapshot without affecting tunnel work."""
+        try:
+            async with self._event_log_save_lock:
+                await self._event_log_store.async_save({"events": list(self._event_log)})
+        except Exception:  # noqa: BLE001 - journal persistence must never break failover
+            _LOGGER.exception("Could not persist VPS event journal")
+
+    async def async_set_maintenance(self, host: str, enabled: bool) -> bool:
+        """Toggle maintenance, moving an active tunnel before excluding its VPS."""
+        if host not in self.servers:
+            return False
+        async with self._manual_switch_lock:
+            async with self._operation_lock:
+                if self._shutdown:
+                    return False
+                if self.is_in_maintenance(host) == enabled:
+                    return True
+                self._manual_switch_generation += 1
+                generation = self._manual_switch_generation
+                self._manual_switch_in_progress = True
+            try:
+                if enabled and host == self._active_host:
+                    replacement_found = False
+                    for candidate in self.servers:
+                        if candidate == host or self.is_in_maintenance(candidate):
+                            continue
+                        probe = await self._probe_server(
+                            candidate,
+                            self.servers.index(candidate),
+                            handle_host_key_mismatch=False,
+                        )
+                        async with self._operation_lock:
+                            if (
+                                self._shutdown
+                                or generation != self._manual_switch_generation
+                                or host != self._active_host
+                            ):
+                                return False
+                            if probe.get("telegram"):
+                                replacement_found = await self._switch_to(
+                                    candidate, reason="maintenance"
+                                )
+                        if replacement_found:
+                            break
+                    if not replacement_found:
+                        self._record_event(
+                            "maintenance_rejected",
+                            "Обслуживание не включено: нет доступного VPS для безопасного переноса туннеля.",
+                            host,
+                        )
+                        return False
+                async with self._operation_lock:
+                    if self._shutdown or generation != self._manual_switch_generation:
+                        return False
+                    if enabled and host == self._active_host:
+                        return False
+                    if enabled:
+                        self._maintenance_hosts.add(host)
+                        if self._manual_server == host:
+                            self._manual_server = None
+                    else:
+                        self._maintenance_hosts.discard(host)
+                    await self._async_save_preferences()
+                    self._record_event(
+                        "maintenance_enabled" if enabled else "maintenance_disabled",
+                        (
+                            "VPS исключён из автоматического выбора и фоновых проверок."
+                            if enabled
+                            else "VPS возвращён в автоматический выбор и фоновые проверки."
+                        ),
+                        host,
+                    )
+            finally:
+                async with self._operation_lock:
+                    if generation == self._manual_switch_generation:
+                        self._manual_switch_in_progress = False
+        await self.async_request_refresh()
+        return True
 
     async def _async_save_switch_history(self) -> None:
         """Persist switch counters and a bounded history without affecting failover."""
@@ -1267,6 +1393,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except Exception as err:  # noqa: BLE001 - notifications must not break tunnel checks
             _LOGGER.warning("Could not create persistent tunnel notification: %s", err)
+        self._record_event(event_type, title, extra.get("host") or extra.get("active_server"))
         self.hass.bus.async_fire(
             f"{DOMAIN}_notification",
             {
@@ -1347,8 +1474,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for item in statuses
             if item.get("host")
         }
+        monitored_servers = [
+            host for host in self.servers if host not in self._maintenance_hosts
+        ]
         degraded_hosts = monitor.update(
-            self.servers, self._active_host, availability
+            monitored_servers, self._active_host, availability
         )
         degraded_id = f"{DOMAIN}_backup_degraded_{self.entry.entry_id}"
         recovered_id = f"{DOMAIN}_backup_recovered_{self.entry.entry_id}"
@@ -1941,6 +2071,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for index, host in enumerate(servers):
                     if self._shutdown:
                         break
+                    if host in self._maintenance_hosts and host != active_host:
+                        continue
                     if host == active_host and active_process_running:
                         # The active listener is checked against its real process
                         # after reacquiring the lock; don't probe it as a standby.
@@ -1983,6 +2115,22 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Kept for focused unit tests and internal callers that explicitly
             # require a fully serialized refresh.
             for index, host in enumerate(self.servers):
+                if host in self._maintenance_hosts and host != self._active_host:
+                    statuses.append({
+                        "host": host,
+                        "label": "Основной" if index == 0 else f"Резервный №{index}",
+                        "priority": index + 1,
+                        "ssh": False,
+                        "telegram": False,
+                        "state": "maintenance",
+                        "detail": "VPS временно находится в режиме обслуживания.",
+                        "error_code": None,
+                        "suggestion": None,
+                        "technical_detail": None,
+                        "telegram_probe_duration_ms": None,
+                        "check_duration_ms": None,
+                    })
+                    continue
                 if (
                     host == self._active_host
                     and self._active_process is not None
@@ -2000,7 +2148,22 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     and self._active_process is not None
                     and self._active_process.returncode is None
                 )
-                if process_is_active:
+                if host in self._maintenance_hosts and not process_is_active:
+                    status_by_host[host] = {
+                        "host": host,
+                        "label": "Основной" if index == 0 else f"Резервный №{index}",
+                        "priority": index + 1,
+                        "ssh": False,
+                        "telegram": False,
+                        "state": "maintenance",
+                        "detail": "VPS временно находится в режиме обслуживания.",
+                        "error_code": None,
+                        "suggestion": None,
+                        "technical_detail": None,
+                        "telegram_probe_duration_ms": None,
+                        "check_duration_ms": None,
+                    }
+                elif process_is_active:
                     # Always verify the actual fixed SOCKS listener after any
                     # manual operation that may have run during standby probes.
                     status_by_host[host] = await self._check_active(host, index)
@@ -2071,7 +2234,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if self._active_host is None:
             candidates = statuses
-            if self._manual_server:
+            candidates = [
+                item for item in candidates
+                if item["host"] not in self._maintenance_hosts
+            ]
+            if self._manual_server and self._manual_server not in self._maintenance_hosts:
                 candidates = sorted(
                     statuses,
                     key=lambda item: item["host"] != self._manual_server,
@@ -2097,6 +2264,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             preferred_status = status_by_host.get(self._manual_server)
             if (
                 self._manual_server
+                and self._manual_server not in self._maintenance_hosts
                 and preferred_status
                 and preferred_status["telegram"]
                 and self._manual_server != self._active_host
@@ -2168,7 +2336,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             and self._active_process.returncode is None
                         )
                         active_ok = process_alive
-            primary_ok = bool(statuses and statuses[0]["telegram"])
+            primary_ok = bool(
+                statuses
+                and self.servers[0] not in self._maintenance_hosts
+                and statuses[0]["telegram"]
+            )
 
             if active_ok:
                 self._consecutive_failures = 0
@@ -2176,6 +2348,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._manual_server is None
                     and self.servers
                     and self._active_host != self.servers[0]
+                    and self.servers[0] not in self._maintenance_hosts
                     and primary_ok
                 ):
                     if self._primary_healthy_since is None:
@@ -2334,6 +2507,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "switch_count": self._switch_count,
             "last_switch": self._last_switch,
             "switch_history": list(getattr(self, "_switch_history", [])),
+            "maintenance_servers": sorted(self._maintenance_hosts),
+            "event_log": list(self._event_log),
             "last_switch_reason": self._last_switch_reason,
             "last_switch_from": self._last_switch_from,
             "last_switch_to": self._last_switch_to,
