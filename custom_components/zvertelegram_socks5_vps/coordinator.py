@@ -2260,7 +2260,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "failover_count": self._failover_count,
             "switch_count": self._switch_count,
             "last_switch": self._last_switch,
-            "switch_history": list(self._switch_history),
+            "switch_history": list(getattr(self, "_switch_history", [])),
             "last_switch_reason": self._last_switch_reason,
             "last_switch_from": self._last_switch_from,
             "last_switch_to": self._last_switch_to,
