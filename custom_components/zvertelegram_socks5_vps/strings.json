@@ -53,15 +53,15 @@
       "duplicate_servers": "[%key:component::zvertelegram_socks5_vps::config::error::duplicate_servers%]",
       "invalid_server_address": "[%key:component::zvertelegram_socks5_vps::config::error::invalid_server_address%]",
       "invalid_username": "[%key:component::zvertelegram_socks5_vps::config::error::invalid_username%]",
-      "key_path_empty": "Enter the path to the private SSH key.",
-      "key_not_found": "The private key file does not exist. Check the path inside Home Assistant.",
-      "key_not_readable": "Home Assistant cannot read this file. Check its owner and read permissions.",
-      "key_permissions": "The private key permissions are too open. Set the file permissions to 600.",
-      "key_invalid_format": "The file is not a valid readable private SSH key. Check that you selected the private key, not its .pub file, and that it is not damaged.",
-      "key_passphrase_required": "The SSH key is encrypted with a passphrase. This integration version cannot enter it during connection. Create a dedicated key without a passphrase.",
-      "key_validation_timeout": "Private key validation timed out. Check the file and try again.",
-      "invalid_socks_host": "The SOCKS5 bind address must be 127.0.0.1. Exposing this unauthenticated proxy to the LAN is not allowed.",
-      "invalid_socks_port": "Enter an available local SOCKS5 port from 1 to 65535."
+      "key_path_empty": "[%key:component::zvertelegram_socks5_vps::config::error::key_path_empty%]",
+      "key_not_found": "[%key:component::zvertelegram_socks5_vps::config::error::key_not_found%]",
+      "key_not_readable": "[%key:component::zvertelegram_socks5_vps::config::error::key_not_readable%]",
+      "key_permissions": "[%key:component::zvertelegram_socks5_vps::config::error::key_permissions%]",
+      "key_invalid_format": "[%key:component::zvertelegram_socks5_vps::config::error::key_invalid_format%]",
+      "key_passphrase_required": "[%key:component::zvertelegram_socks5_vps::config::error::key_passphrase_required%]",
+      "key_validation_timeout": "[%key:component::zvertelegram_socks5_vps::config::error::key_validation_timeout%]",
+      "invalid_socks_host": "[%key:component::zvertelegram_socks5_vps::config::error::invalid_socks_host%]",
+      "invalid_socks_port": "[%key:component::zvertelegram_socks5_vps::config::error::invalid_socks_port%]"
     }
   },
   "entity": {
