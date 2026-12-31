@@ -244,7 +244,8 @@ def test_stale_outage_notification_is_cleared_when_tunnel_is_healthy() -> None:
 def test_every_configured_vps_is_available_in_the_selector() -> None:
     selector = (INTEGRATION / "select.py").read_text(encoding="utf-8")
     assert "options" in selector
-    assert "[AUTO_OPTION, *self.coordinator.servers]" in selector
+    assert "host for host in self.coordinator.servers" in selector
+    assert "if not self.coordinator.is_in_maintenance(host)" in selector
     assert "async_switch_to(option)" in selector
     assert "async_return_primary()" in selector
 
