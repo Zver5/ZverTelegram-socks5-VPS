@@ -501,8 +501,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_save_switch_history(self) -> None:
         """Persist switch counters and a bounded history without affecting failover."""
+        store = getattr(self, "_switch_history_store", None)
+        if store is None:
+            return
         try:
-            await self._switch_history_store.async_save(
+            await store.async_save(
                 {
                     "switch_count": self._switch_count,
                     "failover_count": self._failover_count,
@@ -1147,7 +1150,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._last_failover_to = host
                     self._last_failover_reason = failure_reason or reason
                 self._switch_history = append_switch_event(
-                    self._switch_history,
+                    getattr(self, "_switch_history", []),
                     {
                         "timestamp": switched_at,
                         "from_server": previous_host,
