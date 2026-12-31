@@ -116,6 +116,9 @@
           },
           "manual_server_preference": {
             "name": "Manually preferred VPS"
+          },
+          "recent_switches": {
+            "name": "Recent VPS switches"
           }
         },
         "state": {
@@ -508,6 +511,9 @@
           },
           "failover_count": {
             "name": "Automatic failovers"
+          },
+          "recent_switches": {
+            "name": "Recent VPS switches"
           }
         },
         "state": {
