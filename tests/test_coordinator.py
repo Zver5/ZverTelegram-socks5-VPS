@@ -158,6 +158,9 @@ def _bare_coordinator(module: types.ModuleType) -> object:
     coordinator.ssh_port = 22
     coordinator._primary_healthy_since = 123.0
     coordinator._shutdown = False
+    coordinator.data = None
+    coordinator._maintenance_hosts = set()
+    coordinator._event_log = []
     coordinator._manual_diagnostics = {
         "state": "idle",
         "summary": "Проверка ещё не запускалась.",
