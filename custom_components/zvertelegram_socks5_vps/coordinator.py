@@ -382,7 +382,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             for field in ("switch_count", "failover_count"):
                 value = history_record.get(field)
-                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value >= 0
+                ):
                     setattr(self, f"_{field}", value)
             for field in (
                 "last_switch",
