@@ -35,13 +35,13 @@ from .const import (
     DOMAIN,
     KNOWN_HOSTS_FILE,
 )
-from .event_journal import append_event_log, normalize_event_log
 from .diagnostics import (
     diagnose_internal_error,
     diagnose_ssh_error,
     diagnose_telegram_error,
     format_error,
 )
+from .event_journal import append_event_log, normalize_event_log
 from .host_keys import (
     HostKeyScanError,
     HostKeyUpdateError,
