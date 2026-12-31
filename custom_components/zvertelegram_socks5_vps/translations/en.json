@@ -39,29 +39,29 @@
         "title": "Tunnel settings",
         "data": {
           "servers": "VPS addresses (one per line, priority order)",
-          "username": "SSH username",
-          "private_key": "Private SSH key file path",
-          "socks_host": "Local SOCKS5 bind address (127.0.0.1 only)",
-          "ssh_port": "SSH TCP port",
-          "check_interval": "Health check interval (seconds)",
-          "socks_port": "Local SOCKS5 port"
+          "username": "[%key:component::zvertelegram_socks5_vps::config::step::user::data::username%]",
+          "private_key": "[%key:component::zvertelegram_socks5_vps::config::step::user::data::private_key%]",
+          "socks_host": "[%key:component::zvertelegram_socks5_vps::config::step::user::data::socks_host%]",
+          "ssh_port": "[%key:component::zvertelegram_socks5_vps::config::step::user::data::ssh_port%]",
+          "check_interval": "[%key:component::zvertelegram_socks5_vps::config::step::user::data::check_interval%]",
+          "socks_port": "[%key:component::zvertelegram_socks5_vps::config::step::user::data::socks_port%]"
         }
       }
     },
     "error": {
-      "no_servers": "Enter at least one VPS address.",
-      "duplicate_servers": "VPS addresses must be unique.",
-      "invalid_server_address": "An address is invalid. Enter an IPv4/IPv6 address or a DNS hostname without a port, URL, or username.",
-      "invalid_username": "The SSH username contains unsupported characters.",
-      "key_path_empty": "Enter the path to the private SSH key.",
-      "key_not_found": "The private key file does not exist. Check the path inside Home Assistant.",
-      "key_not_readable": "Home Assistant cannot read this file. Check its owner and read permissions.",
-      "key_permissions": "The private key permissions are too open. Set the file permissions to 600.",
-      "key_invalid_format": "The file is not a valid readable private SSH key. Check that you selected the private key, not its .pub file, and that it is not damaged.",
-      "key_passphrase_required": "The SSH key is encrypted with a passphrase. This integration version cannot enter it during connection. Create a dedicated key without a passphrase.",
-      "key_validation_timeout": "Private key validation timed out. Check the file and try again.",
-      "invalid_socks_host": "The SOCKS5 bind address must be 127.0.0.1. Exposing this unauthenticated proxy to the LAN is not allowed.",
-      "invalid_socks_port": "Enter an available local SOCKS5 port from 1 to 65535."
+      "no_servers": "[%key:component::zvertelegram_socks5_vps::config::error::no_servers%]",
+      "duplicate_servers": "[%key:component::zvertelegram_socks5_vps::config::error::duplicate_servers%]",
+      "invalid_server_address": "[%key:component::zvertelegram_socks5_vps::config::error::invalid_server_address%]",
+      "invalid_username": "[%key:component::zvertelegram_socks5_vps::config::error::invalid_username%]",
+      "key_path_empty": "[%key:component::zvertelegram_socks5_vps::config::error::key_path_empty%]",
+      "key_not_found": "[%key:component::zvertelegram_socks5_vps::config::error::key_not_found%]",
+      "key_not_readable": "[%key:component::zvertelegram_socks5_vps::config::error::key_not_readable%]",
+      "key_permissions": "[%key:component::zvertelegram_socks5_vps::config::error::key_permissions%]",
+      "key_invalid_format": "[%key:component::zvertelegram_socks5_vps::config::error::key_invalid_format%]",
+      "key_passphrase_required": "[%key:component::zvertelegram_socks5_vps::config::error::key_passphrase_required%]",
+      "key_validation_timeout": "[%key:component::zvertelegram_socks5_vps::config::error::key_validation_timeout%]",
+      "invalid_socks_host": "[%key:component::zvertelegram_socks5_vps::config::error::invalid_socks_host%]",
+      "invalid_socks_port": "[%key:component::zvertelegram_socks5_vps::config::error::invalid_socks_port%]"
     }
   },
   "entity": {
