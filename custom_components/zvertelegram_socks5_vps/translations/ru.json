@@ -560,6 +560,26 @@
           "failed": "Ошибка проверки",
           "cancelled": "Отменена"
         }
+      },
+      "journal": {
+        "name": "Журнал событий",
+        "state_attributes": {
+          "event_count": {
+            "name": "Количество событий"
+          },
+          "events": {
+            "name": "Последние события"
+          },
+          "last_event": {
+            "name": "Последнее событие"
+          },
+          "max_events": {
+            "name": "Максимальный размер журнала"
+          }
+        },
+        "state": {
+          "empty": "Нет событий"
+        }
       }
     },
     "button": {
@@ -576,6 +596,11 @@
     "select": {
       "vps_selection": {
         "name": "Выбор VPS"
+      }
+    },
+    "switch": {
+      "maintenance": {
+        "name": "Обслуживание: {host}"
       }
     }
   }
