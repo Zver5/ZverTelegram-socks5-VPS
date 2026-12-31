@@ -171,7 +171,23 @@ Maintenance preferences survive Home Assistant restarts. The manual **Check all 
 
 ## Event journal
 
-The **Event journal** sensor exposes up to the latest 100 events and restores them after Home Assistant restarts. It records VPS switches, failed manual operations, maintenance changes, VPS availability transitions, backup degradation/recovery notifications, and tunnel restart/outage events. Its `events` and `last_event` attributes provide the journal; the existing successful-switch history remains separate.
+The **Event journal** sensor exposes up to the latest 100 events and restores them after Home Assistant restarts. It records VPS switches, failed manual operations, maintenance changes, VPS availability transitions, backup degradation/recovery notifications, and tunnel restart/outage events. Its `events` and `last_event` attributes provide the journal; the existing successful-switch history remains separate. Every new journal record is also fired on the Home Assistant event bus as `zvertelegram_socks5_vps_event`, with `timestamp`, `type`, `message`, and optional `host` fields. This is separate from `zvertelegram_socks5_vps_notification`, which remains dedicated to user-facing notifications.
+
+Example automation (triggered for every new journal record):
+
+```yaml
+automation:
+  - alias: "Telegram VPS event journal"
+    triggers:
+      - trigger: event
+        event_type: zvertelegram_socks5_vps_event
+    actions:
+      - action: system_log.write
+        data:
+          level: warning
+          message: >-
+            {{ trigger.event.data.type }}: {{ trigger.event.data.message }}
+```
 
 ## Entities and controls
 

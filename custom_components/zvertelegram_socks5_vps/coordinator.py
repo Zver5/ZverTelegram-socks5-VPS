@@ -33,6 +33,7 @@ from .const import (
     DEFAULT_CHECK_INTERVAL,
     DEFAULT_SOCKS_PORT,
     DOMAIN,
+    EVENT_JOURNAL,
     KNOWN_HOSTS_FILE,
 )
 from .diagnostics import (
@@ -546,6 +547,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if host:
             event["host"] = host[:253]
         self._event_log = append_event_log(getattr(self, "_event_log", []), event)
+        # Publish each journal record on the HA event bus as well as persisting it.
+        # Keep this distinct from *_notification, which carries user-facing alerts.
+        self.hass.bus.async_fire(EVENT_JOURNAL, dict(event))
         if self.data is not None:
             self.async_set_updated_data({**self.data, "event_log": list(self._event_log)})
         create_task = getattr(self.hass, "async_create_task", None)

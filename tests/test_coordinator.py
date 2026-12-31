@@ -2275,3 +2275,20 @@ def test_active_vps_maintenance_is_rejected_without_healthy_replacement(
     assert not coordinator.is_in_maintenance("primary.example")
     coordinator._probe_server.assert_awaited_once()
     coordinator._async_save_preferences.assert_not_awaited()
+
+
+
+def test_record_event_fires_home_assistant_journal_event(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+
+    coordinator._record_event("vps_switched", "Переключение VPS", "backup.example")
+
+    coordinator.hass.bus.async_fire.assert_called_once()
+    event_name, event_data = coordinator.hass.bus.async_fire.call_args.args
+    assert event_name == "zvertelegram_socks5_vps_event"
+    assert event_data["type"] == "vps_switched"
+    assert event_data["message"] == "Переключение VPS"
+    assert event_data["host"] == "backup.example"
+    assert event_data["timestamp"]

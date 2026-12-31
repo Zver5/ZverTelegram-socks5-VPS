@@ -1,6 +1,7 @@
 """Constants for ZverTelegram SOCKS5 VPS."""
 
 DOMAIN = "zvertelegram_socks5_vps"
+EVENT_JOURNAL = f"{DOMAIN}_event"
 
 CONF_SERVERS = "servers"
 CONF_USERNAME = "username"
