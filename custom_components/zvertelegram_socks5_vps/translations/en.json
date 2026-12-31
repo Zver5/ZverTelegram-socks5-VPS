@@ -268,7 +268,8 @@
           "telegram_socks_rejected": "SOCKS5 rejected Telegram connection",
           "telegram_probe_failed": "Telegram connectivity check failed",
           "socks_failed": "SOCKS5 tunnel startup failed",
-          "unknown": "Unknown"
+          "unknown": "Unknown",
+          "maintenance": "In maintenance"
         }
       },
       "error": {
