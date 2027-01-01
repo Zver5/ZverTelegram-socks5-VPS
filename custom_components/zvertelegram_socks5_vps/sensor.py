@@ -184,32 +184,6 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             return str(data.get("last_error") or "none")
         if self.sensor_type == "diagnostics":
             return str(data.get("diagnostics", {}).get("state", "idle"))
-        if self.sensor_type == "active_latency":
-            active = data.get("active_server")
-            active_row = next(
-                (item for item in data.get("servers", []) if item.get("host") == active),
-                {},
-            )
-            return {
-                "active_server": active,
-                "sample_count": active_row.get("sample_count", 0),
-                "success_ratio": active_row.get("success_ratio"),
-                "median_latency_ms": active_row.get("median_latency_ms"),
-            }
-        if self.sensor_type in {"server_latency", "server_quality"}:
-            servers = data.get("servers", [])
-            if self.index is None or self.index >= len(servers):
-                return {}
-            server = servers[self.index]
-            return {
-                "host": server.get("host"),
-                "sample_count": server.get("sample_count", 0),
-                "success_ratio": server.get("success_ratio"),
-                "median_latency_ms": server.get("median_latency_ms"),
-                "latency_jitter_ms": server.get("latency_jitter_ms"),
-                "quality_score": server.get("quality_score"),
-                "last_probe_at": server.get("last_probe_at"),
-            }
         if self.sensor_type == "journal":
             events = data.get("event_log", [])
             return str(events[-1].get("message", "empty"))[:253] if events else "empty"
@@ -304,6 +278,36 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "last_error": data.get("last_error"),
                 "last_error_code": data.get("last_error_code"),
                 "last_error_suggestion": data.get("last_error_suggestion"),
+            }
+        if self.sensor_type == "active_latency":
+            active = data.get("active_server")
+            active_row = next(
+                (
+                    item
+                    for item in data.get("servers", [])
+                    if item.get("host") == active
+                ),
+                {},
+            )
+            return {
+                "active_server": active,
+                "sample_count": active_row.get("sample_count", 0),
+                "success_ratio": active_row.get("success_ratio"),
+                "median_latency_ms": active_row.get("median_latency_ms"),
+            }
+        if self.sensor_type in {"server_latency", "server_quality"}:
+            servers = data.get("servers", [])
+            if self.index is None or self.index >= len(servers):
+                return {}
+            server = servers[self.index]
+            return {
+                "host": server.get("host"),
+                "sample_count": server.get("sample_count", 0),
+                "success_ratio": server.get("success_ratio"),
+                "median_latency_ms": server.get("median_latency_ms"),
+                "latency_jitter_ms": server.get("latency_jitter_ms"),
+                "quality_score": server.get("quality_score"),
+                "last_probe_at": server.get("last_probe_at"),
             }
         if self.sensor_type == "journal":
             events = data.get("event_log", [])
