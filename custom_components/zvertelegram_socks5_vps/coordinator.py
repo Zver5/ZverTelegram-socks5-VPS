@@ -596,7 +596,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
 
     def _record_event(
-        self, event_type: str, message: str, host: str | None = None
+        self,
+        event_type: str,
+        message: str,
+        host: str | None = None,
+        source_override: str | None = None,
     ) -> None:
         """Append a structured event and schedule best-effort side effects."""
         warning_types = {
@@ -630,7 +634,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "host_key_verification_required",
             "host_key_scan_failed",
         }
-        source = (
+        source = source_override or (
             "manual"
             if event_type.startswith(("manual_", "maintenance_", "automatic_mode_"))
             else "automatic"
@@ -1574,6 +1578,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except Exception as err:  # noqa: BLE001 - notifications must not break tunnel checks
             _LOGGER.warning("Could not create persistent tunnel notification: %s", err)
+        manual_event = (
+            event_type.startswith(("manual_", "maintenance_"))
+            or event_type in {"tunnel_restarted", "host_key_updated"}
+            or extra.get("switch_reason") in {"manual", "manual_preference"}
+        )
         self._record_event(
             event_type,
             f"{title}: {message}",
@@ -1581,6 +1590,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or extra.get("target_server")
             or extra.get("active_server")
             or extra.get("previous_server"),
+            source_override="manual" if manual_event else None,
         )
         self.hass.bus.async_fire(
             f"{DOMAIN}_notification",
