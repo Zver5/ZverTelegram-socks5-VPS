@@ -1618,7 +1618,12 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("Could not create persistent tunnel notification: %s", err)
         manual_event = (
             event_type.startswith(("manual_", "maintenance_"))
-            or event_type in {"tunnel_restarted", "host_key_updated"}
+            or event_type in {
+                "tunnel_restarted",
+                "tunnel_restart_failed",
+                "host_key_updated",
+                "host_key_update_failed",
+            }
             or extra.get("switch_reason") in {"manual", "manual_preference"}
         )
         self._record_event(
