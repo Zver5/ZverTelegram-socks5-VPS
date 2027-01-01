@@ -70,3 +70,16 @@ def test_manual_preference_overrides_quality_ranking() -> None:
         manual_preference="preferred",
     )
     assert ranked[0] == "preferred"
+
+
+def test_sensitivity_controls_score_band_width() -> None:
+    statuses = [
+        _status("backup-a", 2, 82.0),
+        _status("backup-b", 3, 84.0),
+    ]
+    assert rank_backup_candidates(statuses, sensitivity="low") == [
+        "backup-a", "backup-b"
+    ]
+    assert rank_backup_candidates(statuses, sensitivity="high") == [
+        "backup-b", "backup-a"
+    ]

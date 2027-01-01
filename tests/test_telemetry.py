@@ -71,3 +71,13 @@ def test_non_finite_latency_is_discarded() -> None:
         {}, "vps-a", "2027-01-01T10:00:00Z", True, float("inf")
     )
     assert history["vps-a"][0]["latency_ms"] is None
+
+
+def test_minimum_sample_threshold_can_be_tuned() -> None:
+    samples = [
+        {"timestamp": f"t{index}", "success": True, "latency_ms": 40 + index}
+        for index in range(4)
+    ]
+    assert summarize_probe_history(samples, min_samples=5)["quality_score"] is None
+    samples.append({"timestamp": "t5", "success": True, "latency_ms": 44})
+    assert summarize_probe_history(samples, min_samples=5)["quality_score"] is not None

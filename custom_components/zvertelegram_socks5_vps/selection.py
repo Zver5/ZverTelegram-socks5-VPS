@@ -13,6 +13,7 @@ def rank_backup_candidates(
     excluded_hosts: Iterable[str] = (),
     backoff_hosts: Iterable[str] = (),
     manual_preference: str | None = None,
+    sensitivity: str = "balanced",
 ) -> list[str]:
     """Rank usable backups by recent quality, then configured priority.
 
@@ -32,6 +33,10 @@ def rank_backup_candidates(
             continue
         candidates.append(item)
 
+    band_size = {"low": 10.0, "balanced": 5.0, "high": 2.0}.get(
+        sensitivity, 5.0
+    )
+
     def sort_key(item: Mapping[str, Any]) -> tuple[int, int]:
         score = item.get("quality_score")
         if (
@@ -39,7 +44,7 @@ def rank_backup_candidates(
             and not isinstance(score, bool)
             and math.isfinite(float(score))
         ):
-            score_band = int(max(0.0, min(100.0, float(score))) // 5)
+            score_band = int(max(0.0, min(100.0, float(score))) // band_size)
         else:
             score_band = 10  # neutral 50/100 while there is insufficient history
         priority = item.get("priority")

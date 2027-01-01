@@ -81,7 +81,9 @@ def record_probe_sample(
     return normalized
 
 
-def summarize_probe_history(samples: Any) -> dict[str, Any]:
+def summarize_probe_history(
+    samples: Any, min_samples: int = MIN_QUALITY_SAMPLES
+) -> dict[str, Any]:
     """Return recent success ratio, median latency, jitter, and a cautious score."""
     if not isinstance(samples, list):
         samples = []
@@ -106,7 +108,7 @@ def summarize_probe_history(samples: Any) -> dict[str, Any]:
         else None
     )
     quality = None
-    if count >= MIN_QUALITY_SAMPLES and median_latency is not None:
+    if count >= max(1, min_samples) and median_latency is not None:
         latency_score = max(
             0.0, 100.0 * (1.0 - min(median_latency, 1000.0) / 1000.0)
         )
