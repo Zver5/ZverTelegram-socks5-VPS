@@ -2349,6 +2349,10 @@ def test_journal_event_contains_structured_metadata_and_manual_source(
         "Tunnel switched to backup",
         "backup.example",
         source_override="manual",
+        from_server="primary.example",
+        to_server="backup.example",
+        reason_code="manual",
+        duration_ms=1250.0,
     )
 
     payload = coordinator.hass.bus.async_fire.call_args.args[1]
@@ -2358,6 +2362,10 @@ def test_journal_event_contains_structured_metadata_and_manual_source(
     assert payload["source"] == "manual"
     assert payload["result"] == "success"
     assert payload["host"] == "backup.example"
+    assert payload["from_server"] == "primary.example"
+    assert payload["to_server"] == "backup.example"
+    assert payload["reason_code"] == "manual"
+    assert payload["duration_ms"] == 1250.0
 
 
 def test_host_key_fingerprint_is_redacted_before_event_bus_publication(
