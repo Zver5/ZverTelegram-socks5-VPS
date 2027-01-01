@@ -44,7 +44,6 @@ from .diagnostics import (
     format_error,
 )
 from .event_journal import append_event_log, normalize_event_log
-from .incident_manager import IncidentManager
 from .host_keys import (
     HostKeyScanError,
     HostKeyUpdateError,
@@ -54,6 +53,7 @@ from .host_keys import (
     replace_host_keys,
     scan_host_keys,
 )
+from .incident_manager import IncidentManager
 from .notifications import TunnelOutageTracker
 from .process import (
     find_listener_processes,

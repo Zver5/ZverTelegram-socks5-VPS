@@ -16,8 +16,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import TunnelManagerCoordinator
 from .diagnostics import safe_server_diagnostic
-from .hosts import normalize_host_identity
 from .event_journal import MAX_EVENT_LOG
+from .hosts import normalize_host_identity
 
 
 async def async_setup_entry(
