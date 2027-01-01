@@ -2335,3 +2335,45 @@ def test_activity_failure_is_skipped_when_logbook_service_is_unavailable(
     )
 
     services.async_call.assert_not_awaited()
+
+
+def test_journal_event_contains_structured_metadata_and_manual_source(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._event_log = []
+    coordinator._incident_manager = coordinator_module.IncidentManager()
+
+    coordinator._record_event(
+        "vps_switched",
+        "Tunnel switched to backup",
+        "backup.example",
+        source_override="manual",
+    )
+
+    payload = coordinator.hass.bus.async_fire.call_args.args[1]
+    assert payload["event_id"]
+    assert payload["category"] == "switch"
+    assert payload["severity"] == "info"
+    assert payload["source"] == "manual"
+    assert payload["result"] == "success"
+    assert payload["host"] == "backup.example"
+
+
+def test_host_key_fingerprint_is_redacted_before_event_bus_publication(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._event_log = []
+    coordinator._incident_manager = coordinator_module.IncidentManager()
+
+    coordinator._record_event(
+        "host_key_verification_required",
+        "Fingerprint SHA256:must-not-be-published",
+        "backup.example",
+    )
+
+    payload = coordinator.hass.bus.async_fire.call_args.args[1]
+    assert "must-not-be-published" not in payload["message"]
+    assert payload["category"] == "security"
+    assert payload["severity"] == "critical"
