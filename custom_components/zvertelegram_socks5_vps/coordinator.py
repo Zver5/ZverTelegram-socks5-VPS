@@ -601,6 +601,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         message: str,
         host: str | None = None,
         source_override: str | None = None,
+        from_server: str | None = None,
+        to_server: str | None = None,
+        reason_code: str | None = None,
+        duration_ms: float | None = None,
     ) -> None:
         """Append a structured event and schedule best-effort side effects."""
         warning_types = {
@@ -682,8 +686,20 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         if host:
             event["host"] = host[:253]
-        if event_type in {"vps_unavailable", "tunnel_error"}:
+        if from_server:
+            event["from_server"] = from_server[:253]
+        if to_server:
+            event["to_server"] = to_server[:253]
+        if reason_code:
+            event["reason_code"] = reason_code[:64]
+        elif event_type in {"vps_unavailable", "tunnel_error"}:
             event["reason_code"] = event_type
+        if (
+            isinstance(duration_ms, (int, float))
+            and not isinstance(duration_ms, bool)
+            and duration_ms >= 0
+        ):
+            event["duration_ms"] = round(float(duration_ms), 1)
 
         incident_manager = getattr(self, "_incident_manager", None)
         if incident_manager is not None:
@@ -1593,6 +1609,16 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or extra.get("active_server")
             or extra.get("previous_server"),
             source_override="manual" if manual_event else None,
+            from_server=extra.get("previous_server"),
+            to_server=extra.get("active_server") or extra.get("target_server"),
+            reason_code=extra.get("failure_reason") or extra.get("switch_reason"),
+            duration_ms=(
+                float(extra["recovery_duration_seconds"]) * 1000
+                if isinstance(extra.get("recovery_duration_seconds"), (int, float))
+                and not isinstance(extra.get("recovery_duration_seconds"), bool)
+                and extra["recovery_duration_seconds"] >= 0
+                else None
+            ),
         )
         self.hass.bus.async_fire(
             f"{DOMAIN}_notification",
