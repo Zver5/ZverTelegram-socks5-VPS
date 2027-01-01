@@ -584,8 +584,6 @@
       },
       "active_latency": {
         "name": "Telegram latency",
-        "state_class": "measurement",
-        "unit_of_measurement": "ms",
         "state_attributes": {
           "active_server": {
             "name": "Active VPS"
@@ -602,14 +600,10 @@
         }
       },
       "server_latency": {
-        "name": "Telegram latency",
-        "state_class": "measurement",
-        "unit_of_measurement": "ms"
+        "name": "Telegram latency"
       },
       "server_quality": {
-        "name": "VPS quality",
-        "state_class": "measurement",
-        "unit_of_measurement": "%"
+        "name": "VPS quality"
       }
     },
     "button": {

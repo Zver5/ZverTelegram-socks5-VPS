@@ -115,9 +115,9 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
         super().__init__(coordinator)
         self.sensor_type = sensor_type
         self.index = index
-        self._attr_has_entity_name = sensor_type not in {
-            "server", "server_latency", "server_quality"
-        }
+        self._attr_has_entity_name = sensor_type != "server"
+        if sensor_type in {"server_latency", "server_quality"}:
+            self._attr_has_entity_name = False
         suffix = f"_{index + 1}" if index is not None else ""
         if sensor_type in {"server", "server_latency", "server_quality"} and index is not None:
             stable_id = _server_unique_id(entry.entry_id, coordinator.servers[index])
@@ -131,7 +131,8 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             # Show the configured VPS address as the sensor name.
             host = coordinator.servers[index]
             self._attr_name = host
-            # Keep the translation key for localized state strings.
+            # Keep the translation key: disabling it to show the host as the
+            # entity name also disables localized translations for sensor states.
         elif sensor_type in {"server_latency", "server_quality"} and index is not None:
             host = coordinator.servers[index]
             metric = "Telegram latency" if sensor_type == "server_latency" else "quality"

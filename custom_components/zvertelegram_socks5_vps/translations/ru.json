@@ -584,8 +584,6 @@
       },
       "active_latency": {
         "name": "Задержка Telegram",
-        "state_class": "measurement",
-        "unit_of_measurement": "ms",
         "state_attributes": {
           "active_server": {
             "name": "Активный VPS"
@@ -602,14 +600,10 @@
         }
       },
       "server_latency": {
-        "name": "Задержка Telegram",
-        "state_class": "measurement",
-        "unit_of_measurement": "ms"
+        "name": "Задержка Telegram"
       },
       "server_quality": {
-        "name": "Качество VPS",
-        "state_class": "measurement",
-        "unit_of_measurement": "%"
+        "name": "Качество VPS"
       }
     },
     "button": {
