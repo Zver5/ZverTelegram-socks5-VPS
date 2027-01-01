@@ -563,7 +563,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         succeeded = bool(item.get("telegram"))
         latency = item.get("telegram_probe_duration_ms")
         self._probe_history = record_probe_sample(
-            self._probe_history, host, timestamp, succeeded, latency
+            getattr(self, "_probe_history", {}),
+            host,
+            timestamp,
+            succeeded,
+            latency,
         )
         telemetry = self._server_telemetry.setdefault(host, {})
         telemetry["last_probe_at"] = timestamp
