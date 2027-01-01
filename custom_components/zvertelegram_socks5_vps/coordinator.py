@@ -2489,11 +2489,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 )
                 if self._server_error_signatures.get(host) != signature:
-                    self._record_event(
-                        "vps_unavailable",
-                        f"{error_code}: {item.get('detail') or 'VPS недоступен.'}",
-                        host,
-                    )
+                    # The connectivity incident is opened by probe telemetry
+                    # only after two consecutive failed Telegram API probes.
                     _LOGGER.warning(
                         "VPS %s (%s) problem [%s]: %s Suggested action: %s Technical detail: %s",
                         item["label"],
@@ -2506,9 +2503,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._server_error_signatures[host] = signature
             elif host in self._server_error_signatures:
                 _LOGGER.info("VPS %s (%s) connectivity recovered", item["label"], host)
-                self._record_event(
-                    "vps_recovered", "Связь с VPS восстановлена.", host
-                )
+                # Recovery events are emitted by probe telemetry only when
+                # an incident was opened after the failure threshold.
                 self._server_error_signatures.pop(host, None)
 
         status_by_host = {item["host"]: item for item in statuses}
