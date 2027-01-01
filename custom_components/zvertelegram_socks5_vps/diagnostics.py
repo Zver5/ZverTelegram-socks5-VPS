@@ -549,15 +549,41 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
         host = item.get("host")
         position = server_positions.get(host)
         category = str(item.get("category") or "")
-        summary = str(item.get("summary") or item.get("message") or "")[:200]
-        if category == "security" or "host_key" in str(item.get("type", "")):
-            summary = (
-                "SSH host key requires independent verification; "
-                "no key was trusted automatically."
-            )
+        event_type = str(item.get("type") or "")
+        if incident:
+            summaries = {
+                "security": "SSH host-key verification incident.",
+                "connectivity": "VPS connectivity incident.",
+                "tunnel": "Telegram SOCKS5 tunnel incident.",
+                "redundancy": "Backup VPS redundancy incident.",
+                "switch": "VPS switching incident.",
+            }
+            summary = summaries.get(category, "VPS incident.")
+        else:
+            summaries = {
+                "vps_switched": "The persistent tunnel switched to another VPS.",
+                "vps_unavailable": "A VPS failed its Telegram API probe.",
+                "vps_recovered": "A VPS passed its Telegram API probe again.",
+                "primary_vps_unavailable": "The primary VPS is unavailable.",
+                "outage": "The Telegram API tunnel became unavailable.",
+                "recovered": "The Telegram API tunnel recovered.",
+                "backup_vps_degraded": "Backup VPS redundancy is degraded.",
+                "backup_vps_recovered": "Backup VPS availability recovered.",
+                "manual_switch_failed": "A manual VPS switch failed.",
+                "tunnel_restart_failed": "The SOCKS5 tunnel restart failed.",
+                "tunnel_restarted": "The SOCKS5 tunnel restarted successfully.",
+                "host_key_verification_required": (
+                    "SSH host key requires independent verification; "
+                    "no key was trusted automatically."
+                ),
+                "host_key_scan_failed": "SSH host-key scan failed.",
+                "host_key_update_failed": "SSH host-key update failed.",
+                "host_key_updated": "SSH host key was verified and updated.",
+            }
+            summary = summaries.get(event_type, event_type.replace("_", " ")[:120])
         result = {
             "timestamp": item.get("timestamp") or item.get("first_seen"),
-            "type": item.get("type") or category,
+            "type": event_type or category,
             "category": category,
             "severity": item.get("severity"),
             "status": item.get("status"),
@@ -577,10 +603,15 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
         for item in event_history[-20:]
         if isinstance(item, dict)
     ]
+    open_incidents = [
+        item for item in incidents if item.get("status") == "open"
+    ][-10:]
+    resolved_incidents = [
+        item for item in incidents if item.get("status") == "resolved"
+    ][-10:]
     safe_incidents = [
         safe_history_item(item, incident=True)
-        for item in incidents[-20:]
-        if isinstance(item, dict)
+        for item in [*open_incidents, *resolved_incidents]
     ]
 
     report["runtime"] = {
