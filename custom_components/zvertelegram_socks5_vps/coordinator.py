@@ -645,7 +645,12 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "recovered" in event_type or "enabled" in event_type
                 or "disabled" in event_type or "switched" in event_type
             ) else "info",
-            "message": message[:253],
+            "message": (
+                "SSH host key requires independent verification; "
+                "no key was trusted automatically."
+                if "host_key" in event_type.casefold()
+                else message[:253]
+            ),
         }
         if host:
             event["host"] = host[:253]
@@ -2772,6 +2777,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         pass
                     if getattr(self, "_event_log_store", None) is not None:
                         await self._async_save_event_log()
+                    if getattr(self, "_telemetry_store", None) is not None:
+                        await self._async_save_probe_history()
             return
 
         # Do not repeat the parent shutdown, but retry process cleanup. This matters
@@ -2784,6 +2791,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 pass
             if getattr(self, "_event_log_store", None) is not None:
                 await self._async_save_event_log()
+            if getattr(self, "_telemetry_store", None) is not None:
+                await self._async_save_probe_history()
 
     async def async_stop(self) -> None:
         """Stop the managed SSH tunnel during config-entry unload."""

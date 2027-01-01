@@ -81,3 +81,15 @@ def test_structured_fields_are_preserved_and_sanitized() -> None:
 def test_legacy_event_shape_remains_compatible() -> None:
     legacy = _event(7)
     assert normalize_event_log([legacy]) == [legacy]
+
+
+def test_host_key_events_never_persist_raw_fingerprints() -> None:
+    event = {
+        "timestamp": "2027-01-01T10:00:00+00:00",
+        "type": "host_key_verification_required",
+        "message": "Fingerprint SHA256:private-looking-value",
+        "host": "vps.example",
+    }
+    normalized = normalize_event_log([event])
+    assert "private-looking-value" not in normalized[0]["message"]
+    assert "independent verification" in normalized[0]["message"]

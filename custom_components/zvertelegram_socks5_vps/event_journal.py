@@ -29,10 +29,16 @@ def normalize_event_log(value: Any) -> list[dict[str, Any]]:
             for field in (timestamp, event_type, message)
         ):
             continue
+        safe_message = message
+        if "host_key" in event_type.casefold():
+            safe_message = (
+                "SSH host key requires independent verification; "
+                "no key was trusted automatically."
+            )
         event: dict[str, Any] = {
             "timestamp": timestamp[:64],
             "type": event_type[:64],
-            "message": message[:_MAX_TEXT_LENGTH],
+            "message": safe_message[:_MAX_TEXT_LENGTH],
         }
         for field in _OPTIONAL_TEXT_FIELDS:
             field_value = item.get(field)
