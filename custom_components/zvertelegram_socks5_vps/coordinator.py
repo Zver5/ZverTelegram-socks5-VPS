@@ -65,6 +65,11 @@ from .process import (
 from .retry import ServerStartBackoff
 from .server_probe import ServerProbe
 from .switch_history import append_switch_event, normalize_switch_history
+from .telemetry import (
+    normalize_probe_history,
+    record_probe_sample,
+    summarize_probe_history,
+)
 
 _LOGGER = logging.getLogger(__name__)
 FAILOVER_FAILURES = 2
@@ -120,6 +125,11 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._event_log: list[dict[str, Any]] = []
         self._incident_manager = IncidentManager()
         self._event_log_save_lock = asyncio.Lock()
+        self._telemetry_store = Store(
+            hass, 1, f"{DOMAIN}_{entry.entry_id}_telemetry"
+        )
+        self._telemetry_save_lock = asyncio.Lock()
+        self._probe_history: dict[str, list[dict[str, Any]]] = {}
         self._maintenance_hosts: set[str] = set()
         self._switch_history_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_switch_history"
@@ -406,6 +416,12 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._event_log = normalize_event_log(journal_record.get("events"))
             self._incident_manager = IncidentManager(journal_record.get("incidents"))
 
+        telemetry_record = await self._telemetry_store.async_load()
+        if isinstance(telemetry_record, dict):
+            self._probe_history = normalize_probe_history(
+                telemetry_record.get("hosts"), self.servers
+            )
+
         history_record = await self._switch_history_store.async_load()
         if isinstance(history_record, dict):
             self._switch_history = normalize_switch_history(
@@ -538,6 +554,41 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def is_in_maintenance(self, host: str) -> bool:
         """Return whether a configured VPS is temporarily excluded."""
         return host in self._maintenance_hosts
+
+    def _record_probe_telemetry(
+        self, item: dict[str, Any], timestamp: str
+    ) -> None:
+        """Update bounded per-VPS probe history and its derived measurements."""
+        host = item["host"]
+        succeeded = bool(item.get("telegram"))
+        latency = item.get("telegram_probe_duration_ms")
+        self._probe_history = record_probe_sample(
+            self._probe_history, host, timestamp, succeeded, latency
+        )
+        telemetry = self._server_telemetry.setdefault(host, {})
+        telemetry["last_probe_at"] = timestamp
+        if succeeded:
+            telemetry["last_success_at"] = timestamp
+        else:
+            telemetry["last_failure_at"] = timestamp
+            telemetry["last_failure_code"] = (
+                item.get("error_code") or item.get("state")
+            )
+        telemetry.update(
+            summarize_probe_history(self._probe_history.get(host, []))
+        )
+        item.update(telemetry)
+
+    async def _async_save_probe_history(self) -> None:
+        """Persist only bounded, non-secret health samples."""
+        try:
+            async with self._telemetry_save_lock:
+                await self._telemetry_store.async_save(
+                    {"schema_version": 1, "hosts": self._probe_history}
+                )
+        except Exception:  # noqa: BLE001 - telemetry must not affect tunnel work
+            _LOGGER.exception("Could not persist VPS telemetry history")
+
 
     def _record_event(
         self, event_type: str, message: str, host: str | None = None
@@ -2317,19 +2368,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         probe_at = datetime.now(UTC).isoformat()
         self._last_probe_at = probe_at
         for item in statuses:
-            host = item["host"]
             if item.get("state") == "maintenance":
                 continue
-            telemetry = self._server_telemetry.setdefault(host, {})
-            telemetry["last_probe_at"] = probe_at
-            if item.get("telegram"):
-                telemetry["last_success_at"] = probe_at
-            else:
-                telemetry["last_failure_at"] = probe_at
-                telemetry["last_failure_code"] = (
-                    item.get("error_code") or item.get("state")
-                )
-            item.update(telemetry)
+            self._record_probe_telemetry(item, probe_at)
 
         for item in statuses:
             _LOGGER.debug(
@@ -2564,18 +2605,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 active_row = await self._check_active(self._active_host, active_index)
                 active_probe_at = datetime.now(UTC).isoformat()
                 self._last_probe_at = active_probe_at
-                telemetry = self._server_telemetry.setdefault(
-                    self._active_host, {}
-                )
-                telemetry["last_probe_at"] = active_probe_at
-                if active_row.get("telegram"):
-                    telemetry["last_success_at"] = active_probe_at
-                else:
-                    telemetry["last_failure_at"] = active_probe_at
-                    telemetry["last_failure_code"] = (
-                        active_row.get("error_code") or active_row.get("state")
-                    )
-                active_row.update(telemetry)
+                self._record_probe_telemetry(active_row, active_probe_at)
                 statuses[active_index] = active_row
         elif active_process_running and self._active_host:
             _LOGGER.error(
@@ -2596,6 +2626,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             item["host_key_fingerprints"] = (
                 list(pending["fingerprints"]) if pending else []
             )
+
+        create_task = getattr(self.hass, "async_create_task", None)
+        if callable(create_task):
+            create_task(self._async_save_probe_history())
 
         telegram_available = bool(
             active_process_running and active_row and active_row["telegram"]
