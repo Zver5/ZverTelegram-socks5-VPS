@@ -403,3 +403,15 @@ def test_manual_vps_diagnostics_sensor_is_registered_and_localised() -> None:
     assert set(english["entity"]["sensor"]["diagnostics"]["state"]) == set(
         russian["entity"]["sensor"]["diagnostics"]["state"]
     )
+
+
+def test_diagnostics_expose_safe_rolling_quality_and_incident_history() -> None:
+    diagnostics = (INTEGRATION / "diagnostics.py").read_text(encoding="utf-8")
+    assert '"quality_score": item.get("quality_score")' in diagnostics
+    assert '"median_latency_ms": item.get("median_latency_ms")' in diagnostics
+    assert '"recent_events": safe_events' in diagnostics
+    assert '"recent_incidents": safe_incidents' in diagnostics
+    assert '"open_incident_count"' in diagnostics
+    assert "server_positions" in diagnostics
+    assert "host_key requires independent verification" not in diagnostics
+    assert "no key was trusted automatically" in diagnostics
