@@ -2385,3 +2385,49 @@ def test_host_key_fingerprint_is_redacted_before_event_bus_publication(
     assert "must-not-be-published" not in payload["message"]
     assert payload["category"] == "security"
     assert payload["severity"] == "critical"
+
+
+def test_vps_connectivity_incident_opens_after_two_failures_and_resolves(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._probe_history = {}
+    coordinator._server_telemetry = {}
+    coordinator._event_log = []
+    coordinator._incident_manager = coordinator_module.IncidentManager()
+
+    failure = {
+        "host": "backup.example",
+        "telegram": False,
+        "state": "telegram_timeout",
+        "error_code": "telegram_timeout",
+        "telegram_probe_duration_ms": 8000.0,
+    }
+    coordinator._record_probe_telemetry(
+        dict(failure), "2027-01-01T10:00:00+00:00"
+    )
+    assert coordinator._event_log == []
+
+    coordinator._record_probe_telemetry(
+        dict(failure), "2027-01-01T10:01:00+00:00"
+    )
+    assert [event["type"] for event in coordinator._event_log] == [
+        "vps_unavailable"
+    ]
+    assert coordinator._incident_manager.open_count == 1
+
+    coordinator._record_probe_telemetry(
+        {
+            **failure,
+            "telegram": True,
+            "state": "telegram_available",
+            "error_code": None,
+            "telegram_probe_duration_ms": 45.0,
+        },
+        "2027-01-01T10:02:00+00:00",
+    )
+    assert [event["type"] for event in coordinator._event_log] == [
+        "vps_unavailable",
+        "vps_recovered",
+    ]
+    assert coordinator._incident_manager.open_count == 0
