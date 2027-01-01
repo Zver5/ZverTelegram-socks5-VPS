@@ -63,6 +63,7 @@ from .process import (
     terminate_managed_process,
 )
 from .retry import ServerStartBackoff
+from .selection import rank_backup_candidates
 from .server_probe import ServerProbe
 from .switch_history import append_switch_event, normalize_switch_history
 from .telemetry import (
@@ -2497,15 +2498,20 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._last_error_info
                     and self._last_error_info.get("code") == "socks_port_in_use"
                 ):
-                    fallback_host = next(
-                        (
-                            item["host"]
-                            for item in statuses
-                            if item["telegram"]
-                            and item["host"] not in attempted_hosts
-                            and self._start_retry_remaining(item["host"], now) == 0
-                        ),
-                        None,
+                    backoff_hosts = {
+                        host
+                        for host in self.servers
+                        if self._start_retry_remaining(host, now) > 0
+                    }
+                    fallback_candidates = rank_backup_candidates(
+                        statuses,
+                        excluded_hosts=attempted_hosts | {failed_active_host}
+                        | self._maintenance_hosts,
+                        backoff_hosts=backoff_hosts,
+                        manual_preference=self._manual_server,
+                    )
+                    fallback_host = (
+                        fallback_candidates[0] if fallback_candidates else None
                     )
                     if fallback_host:
                         attempted_hosts.add(fallback_host)
@@ -2563,21 +2569,23 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._last_error_info
                         and self._last_error_info.get("code") == "socks_port_in_use"
                     )
-                    candidate = (
-                        None
+                    backoff_hosts = {
+                        host
+                        for host in self.servers
+                        if self._start_retry_remaining(host, now) > 0
+                    }
+                    ranked_candidates = (
+                        []
                         if local_port_conflict
-                        else next(
-                            (
-                                item["host"]
-                                for item in statuses
-                                if item["telegram"]
-                                and item["host"] != self._active_host
-                                and item["host"] not in attempted_hosts
-                                and self._start_retry_remaining(item["host"], now) == 0
-                            ),
-                            None,
+                        else rank_backup_candidates(
+                            statuses,
+                            excluded_hosts=attempted_hosts | {self._active_host}
+                            | self._maintenance_hosts,
+                            backoff_hosts=backoff_hosts,
+                            manual_preference=self._manual_server,
                         )
                     )
+                    candidate = ranked_candidates[0] if ranked_candidates else None
                     if candidate:
                         attempted_hosts.add(candidate)
                         await self._switch_to(
