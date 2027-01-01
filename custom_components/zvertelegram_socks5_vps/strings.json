@@ -581,6 +581,35 @@
         "state": {
           "empty": "No events"
         }
+      },
+      "active_latency": {
+        "name": "Telegram latency",
+        "state_class": "measurement",
+        "unit_of_measurement": "ms",
+        "state_attributes": {
+          "active_server": {
+            "name": "Active VPS"
+          },
+          "sample_count": {
+            "name": "Sample count"
+          },
+          "success_ratio": {
+            "name": "Probe success ratio"
+          },
+          "median_latency_ms": {
+            "name": "Median latency"
+          }
+        }
+      },
+      "server_latency": {
+        "name": "Telegram latency",
+        "state_class": "measurement",
+        "unit_of_measurement": "ms"
+      },
+      "server_quality": {
+        "name": "VPS quality",
+        "state_class": "measurement",
+        "unit_of_measurement": "%"
       }
     },
     "button": {

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry
@@ -14,6 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .event_journal import MAX_EVENT_LOG
 from .coordinator import TunnelManagerCoordinator
 from .diagnostics import safe_server_diagnostic
 from .event_journal import MAX_EVENT_LOG
@@ -37,11 +38,16 @@ async def async_setup_entry(
         TunnelManagerSensor(coordinator, entry, "error"),
         TunnelManagerSensor(coordinator, entry, "diagnostics"),
         TunnelManagerSensor(coordinator, entry, "journal"),
+        TunnelManagerSensor(coordinator, entry, "active_latency"),
     ]
-    entities.extend(
-        TunnelManagerSensor(coordinator, entry, "server", index=index)
-        for index, _host in enumerate(coordinator.servers)
-    )
+    for index, _host in enumerate(coordinator.servers):
+        entities.extend(
+            (
+                TunnelManagerSensor(coordinator, entry, "server", index=index),
+                TunnelManagerSensor(coordinator, entry, "server_latency", index=index),
+                TunnelManagerSensor(coordinator, entry, "server_quality", index=index),
+            )
+        )
     async_add_entities(entities)
 
 
@@ -109,20 +115,27 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
         super().__init__(coordinator)
         self.sensor_type = sensor_type
         self.index = index
-        self._attr_has_entity_name = sensor_type != "server"
+        self._attr_has_entity_name = sensor_type not in {
+            "server", "server_latency", "server_quality"
+        }
         suffix = f"_{index + 1}" if index is not None else ""
-        self._attr_unique_id = (
-            _server_unique_id(entry.entry_id, coordinator.servers[index])
-            if sensor_type == "server" and index is not None
-            else f"{entry.entry_id}_{sensor_type}{suffix}"
-        )
+        if sensor_type in {"server", "server_latency", "server_quality"} and index is not None:
+            stable_id = _server_unique_id(entry.entry_id, coordinator.servers[index])
+            self._attr_unique_id = (
+                stable_id if sensor_type == "server" else f"{stable_id}_{sensor_type}"
+            )
+        else:
+            self._attr_unique_id = f"{entry.entry_id}_{sensor_type}{suffix}"
         self._attr_translation_key = sensor_type
         if sensor_type == "server" and index is not None:
             # Show the configured VPS address as the sensor name.
             host = coordinator.servers[index]
             self._attr_name = host
-            # Keep the translation key: disabling it to show the host as the
-            # entity name also disables localized translations for sensor states.
+            # Keep the translation key for localized state strings.
+        elif sensor_type in {"server_latency", "server_quality"} and index is not None:
+            host = coordinator.servers[index]
+            metric = "Telegram latency" if sensor_type == "server_latency" else "quality"
+            self._attr_name = f"{host} {metric}"
         # Prefer Home Assistant icon translations for Telegram so the icon is
         # resolved consistently in the entity list, more-info dialog, and history.
         if sensor_type != "telegram":
@@ -135,7 +148,16 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "diagnostics": "mdi:stethoscope",
                 "journal": "mdi:clipboard-text-clock",
                 "server": "mdi:server",
+                "active_latency": "mdi:speedometer",
+                "server_latency": "mdi:speedometer",
+                "server_quality": "mdi:gauge",
             }[sensor_type]
+        if sensor_type in {"active_latency", "server_latency"}:
+            self._attr_native_unit_of_measurement = "ms"
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+        elif sensor_type == "server_quality":
+            self._attr_native_unit_of_measurement = "%"
+            self._attr_state_class = SensorStateClass.MEASUREMENT
         # Keep every integration sensor grouped under the same Home Assistant device.
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
@@ -145,7 +167,7 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
         )
 
     @property
-    def native_value(self) -> str:
+    def native_value(self) -> str | int | float | None:
         """Return the current state represented by this sensor."""
         data: dict[str, Any] = self.coordinator.data or {}
         if self.sensor_type == "status":
@@ -162,13 +184,50 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             return str(data.get("last_error") or "none")
         if self.sensor_type == "diagnostics":
             return str(data.get("diagnostics", {}).get("state", "idle"))
+        if self.sensor_type == "active_latency":
+            active = data.get("active_server")
+            active_row = next(
+                (item for item in data.get("servers", []) if item.get("host") == active),
+                {},
+            )
+            return {
+                "active_server": active,
+                "sample_count": active_row.get("sample_count", 0),
+                "success_ratio": active_row.get("success_ratio"),
+                "median_latency_ms": active_row.get("median_latency_ms"),
+            }
+        if self.sensor_type in {"server_latency", "server_quality"}:
+            servers = data.get("servers", [])
+            if self.index is None or self.index >= len(servers):
+                return {}
+            server = servers[self.index]
+            return {
+                "host": server.get("host"),
+                "sample_count": server.get("sample_count", 0),
+                "success_ratio": server.get("success_ratio"),
+                "median_latency_ms": server.get("median_latency_ms"),
+                "latency_jitter_ms": server.get("latency_jitter_ms"),
+                "quality_score": server.get("quality_score"),
+                "last_probe_at": server.get("last_probe_at"),
+            }
         if self.sensor_type == "journal":
             events = data.get("event_log", [])
             return str(events[-1].get("message", "empty"))[:253] if events else "empty"
+        if self.sensor_type == "active_latency":
+            value = data.get("telegram_probe_duration_ms")
+            return round(float(value), 1) if isinstance(value, (int, float)) else None
+
         servers = data.get("servers", [])
         if self.index is None or self.index >= len(servers):
-            return "unknown"
-        return str(servers[self.index].get("state", "unknown"))
+            return "unknown" if self.sensor_type == "server" else None
+        server = servers[self.index]
+        if self.sensor_type == "server_latency":
+            value = server.get("telegram_probe_duration_ms")
+            return round(float(value), 1) if isinstance(value, (int, float)) else None
+        if self.sensor_type == "server_quality":
+            value = server.get("quality_score")
+            return round(float(value), 1) if isinstance(value, (int, float)) else None
+        return str(server.get("state", "unknown"))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

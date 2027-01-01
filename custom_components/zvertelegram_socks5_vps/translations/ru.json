@@ -581,6 +581,35 @@
         "state": {
           "empty": "Нет событий"
         }
+      },
+      "active_latency": {
+        "name": "Задержка Telegram",
+        "state_class": "measurement",
+        "unit_of_measurement": "ms",
+        "state_attributes": {
+          "active_server": {
+            "name": "Активный VPS"
+          },
+          "sample_count": {
+            "name": "Количество измерений"
+          },
+          "success_ratio": {
+            "name": "Успешность проверок"
+          },
+          "median_latency_ms": {
+            "name": "Медианная задержка"
+          }
+        }
+      },
+      "server_latency": {
+        "name": "Задержка Telegram",
+        "state_class": "measurement",
+        "unit_of_measurement": "ms"
+      },
+      "server_quality": {
+        "name": "Качество VPS",
+        "state_class": "measurement",
+        "unit_of_measurement": "%"
       }
     },
     "button": {
