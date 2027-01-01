@@ -57,3 +57,27 @@ def test_append_does_not_mutate_input() -> None:
 def test_normalize_ignores_non_list_storage() -> None:
     assert normalize_event_log(None) == []
     assert normalize_event_log({"events": [_event(1)]}) == []
+
+
+def test_structured_fields_are_preserved_and_sanitized() -> None:
+    event = {
+        **_event(1),
+        "event_id": "abc123",
+        "incident_id": "incident123",
+        "severity": "warning",
+        "category": "connectivity",
+        "source": "automatic",
+        "result": "failed",
+        "reason_code": "timeout",
+        "duration_ms": 12.345,
+    }
+    normalized = normalize_event_log([event])
+    assert normalized[0]["event_id"] == "abc123"
+    assert normalized[0]["incident_id"] == "incident123"
+    assert normalized[0]["severity"] == "warning"
+    assert normalized[0]["duration_ms"] == 12.3
+
+
+def test_legacy_event_shape_remains_compatible() -> None:
+    legacy = _event(7)
+    assert normalize_event_log([legacy]) == [legacy]

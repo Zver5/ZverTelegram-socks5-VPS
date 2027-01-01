@@ -568,14 +568,14 @@
           "event_count": {
             "name": "Event count"
           },
-          "events": {
-            "name": "Recent events"
-          },
           "last_event": {
             "name": "Latest event"
           },
           "max_events": {
             "name": "Maximum journal size"
+          },
+          "open_incident_count": {
+            "name": "Open incidents"
           }
         },
         "state": {

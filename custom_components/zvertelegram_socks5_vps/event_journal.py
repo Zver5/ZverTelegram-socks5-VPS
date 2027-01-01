@@ -1,18 +1,23 @@
-"""Bounded and validated persistent event journal for VPS operations."""
+"""Bounded, backward-compatible event journal for VPS operations."""
 
 from __future__ import annotations
 
 from typing import Any
 
-MAX_EVENT_LOG = 100
+MAX_EVENT_LOG = 500
 _MAX_TEXT_LENGTH = 253
 
+_OPTIONAL_TEXT_FIELDS = (
+    "event_id", "incident_id", "severity", "category", "reason_code",
+    "source", "result", "from_server", "to_server",
+)
 
-def normalize_event_log(value: Any) -> list[dict[str, str]]:
-    """Return only supported, bounded event records from storage."""
+
+def normalize_event_log(value: Any) -> list[dict[str, Any]]:
+    """Return supported, bounded event records from old or current storage."""
     if not isinstance(value, list):
         return []
-    events: list[dict[str, str]] = []
+    events: list[dict[str, Any]] = []
     for item in value[-MAX_EVENT_LOG:]:
         if not isinstance(item, dict):
             continue
@@ -24,18 +29,29 @@ def normalize_event_log(value: Any) -> list[dict[str, str]]:
             for field in (timestamp, event_type, message)
         ):
             continue
-        event = {
+        event: dict[str, Any] = {
             "timestamp": timestamp[:64],
             "type": event_type[:64],
             "message": message[:_MAX_TEXT_LENGTH],
         }
+        for field in _OPTIONAL_TEXT_FIELDS:
+            field_value = item.get(field)
+            if isinstance(field_value, str) and field_value:
+                event[field] = field_value[:_MAX_TEXT_LENGTH]
         host = item.get("host")
         if isinstance(host, str) and host:
             event["host"] = host[:_MAX_TEXT_LENGTH]
+        duration_ms = item.get("duration_ms")
+        if (
+            isinstance(duration_ms, (int, float))
+            and not isinstance(duration_ms, bool)
+            and duration_ms >= 0
+        ):
+            event["duration_ms"] = round(duration_ms, 1)
         events.append(event)
     return events[-MAX_EVENT_LOG:]
 
 
-def append_event_log(history: Any, event: dict[str, Any]) -> list[dict[str, str]]:
+def append_event_log(history: Any, event: dict[str, Any]) -> list[dict[str, Any]]:
     """Append one event without mutating input and retain the newest records."""
     return normalize_event_log([*normalize_event_log(history), event])

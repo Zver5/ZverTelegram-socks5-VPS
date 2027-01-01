@@ -12,6 +12,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
@@ -43,6 +44,7 @@ from .diagnostics import (
     format_error,
 )
 from .event_journal import append_event_log, normalize_event_log
+from .incident_manager import IncidentManager
 from .host_keys import (
     HostKeyScanError,
     HostKeyUpdateError,
@@ -115,7 +117,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._event_log_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_event_log"
         )
-        self._event_log: list[dict[str, str]] = []
+        self._event_log: list[dict[str, Any]] = []
+        self._incident_manager = IncidentManager()
         self._event_log_save_lock = asyncio.Lock()
         self._maintenance_hosts: set[str] = set()
         self._switch_history_store = Store(
@@ -401,6 +404,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         journal_record = await self._event_log_store.async_load()
         if isinstance(journal_record, dict):
             self._event_log = normalize_event_log(journal_record.get("events"))
+            self._incident_manager = IncidentManager(journal_record.get("incidents"))
 
         history_record = await self._switch_history_store.async_load()
         if isinstance(history_record, dict):
@@ -538,29 +542,109 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _record_event(
         self, event_type: str, message: str, host: str | None = None
     ) -> None:
-        """Append a safe journal event and schedule best-effort persistence."""
-        event: dict[str, str] = {
+        """Append a structured event and schedule best-effort side effects."""
+        warning_types = {
+            "vps_unavailable",
+            "tunnel_error",
+            "manual_switch_failed",
+            "manual_switch_rejected",
+            "maintenance_rejected",
+            "tunnel_restart_failed",
+            "host_key_verification_required",
+            "tunnel_outage",
+        }
+        critical_types = {
+            "tunnel_error",
+            "host_key_verification_required",
+            "tunnel_outage",
+        }
+        failed = event_type.endswith(
+            ("_failed", "_rejected", "_unavailable", "_error")
+        ) or event_type == "tunnel_outage"
+        source = (
+            "manual"
+            if event_type.startswith(("manual_", "maintenance_", "automatic_mode_"))
+            else "automatic"
+            if event_type.startswith(("vps_", "automatic_", "tunnel_"))
+            else "system"
+        )
+        event: dict[str, Any] = {
+            "event_id": uuid4().hex,
             "timestamp": datetime.now(UTC).isoformat(),
             "type": event_type[:64],
+            "category": (
+                "security" if "host_key" in event_type
+                else "connectivity" if event_type.startswith(("vps_", "tunnel_"))
+                else "maintenance" if event_type.startswith("maintenance_")
+                else "switch" if "switch" in event_type or "failover" in event_type
+                else "system"
+            ),
+            "severity": (
+                "critical" if event_type in critical_types
+                else "warning" if event_type in warning_types
+                else "info"
+            ),
+            "source": source,
+            "result": "failed" if failed else "success" if (
+                "recovered" in event_type or "enabled" in event_type
+                or "disabled" in event_type or "switched" in event_type
+            ) else "info",
             "message": message[:253],
         }
         if host:
             event["host"] = host[:253]
+        if event_type in {"vps_unavailable", "tunnel_error"}:
+            event["reason_code"] = event_type
+
+        incident_manager = getattr(self, "_incident_manager", None)
+        if incident_manager is not None:
+            incident_manager.apply(event)
         self._event_log = append_event_log(getattr(self, "_event_log", []), event)
-        # Publish each journal record on the HA event bus as well as persisting it.
-        # Keep this distinct from *_notification, which carries user-facing alerts.
+
+        # Preserve the automation contract and publish structured metadata.
         self.hass.bus.async_fire(EVENT_JOURNAL, dict(event))
         if self.data is not None:
-            self.async_set_updated_data({**self.data, "event_log": list(self._event_log)})
+            self.async_set_updated_data(
+                {**self.data, "event_log": list(self._event_log)}
+            )
+
         create_task = getattr(self.hass, "async_create_task", None)
         if callable(create_task):
             create_task(self._async_save_event_log())
+            create_task(self._async_publish_activity(dict(event)))
+
+    async def _async_publish_activity(self, event: dict[str, Any]) -> None:
+        """Write state transitions to Home Assistant Activity, best effort."""
+        try:
+            if not self.hass.services.has_service("logbook", "log"):
+                return
+            severity = str(event.get("severity", "info")).upper()
+            await self.hass.services.async_call(
+                "logbook", "log",
+                {
+                    "name": "ZverTelegram SOCKS5 VPS",
+                    "message": f"[{severity}] {event.get('message', '')}",
+                    "domain": DOMAIN,
+                },
+                blocking=False,
+            )
+        except Exception:  # noqa: BLE001 - Activity must never block tunnel control
+            _LOGGER.debug(
+                "Could not publish VPS event to Home Assistant Activity",
+                exc_info=True,
+            )
 
     async def _async_save_event_log(self) -> None:
-        """Persist the latest bounded journal snapshot without affecting tunnel work."""
+        """Persist events and incident lifecycle without affecting tunnel work."""
         try:
             async with self._event_log_save_lock:
-                await self._event_log_store.async_save({"events": list(self._event_log)})
+                await self._event_log_store.async_save(
+                    {
+                        "schema_version": 2,
+                        "events": list(self._event_log),
+                        "incidents": self._incident_manager.incidents,
+                    }
+                )
         except Exception:  # noqa: BLE001 - journal persistence must never break failover
             _LOGGER.exception("Could not persist VPS event journal")
 

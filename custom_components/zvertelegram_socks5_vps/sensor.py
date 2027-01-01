@@ -17,6 +17,7 @@ from .const import DOMAIN
 from .coordinator import TunnelManagerCoordinator
 from .diagnostics import safe_server_diagnostic
 from .hosts import normalize_host_identity
+from .event_journal import MAX_EVENT_LOG
 
 
 async def async_setup_entry(
@@ -163,7 +164,7 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             return str(data.get("diagnostics", {}).get("state", "idle"))
         if self.sensor_type == "journal":
             events = data.get("event_log", [])
-            return str(events[-1].get("timestamp", "empty")) if events else "empty"
+            return str(events[-1].get("message", "empty"))[:253] if events else "empty"
         servers = data.get("servers", [])
         if self.index is None or self.index >= len(servers):
             return "unknown"
@@ -247,11 +248,14 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             }
         if self.sensor_type == "journal":
             events = data.get("event_log", [])
+            incident_manager = getattr(self.coordinator, "_incident_manager", None)
             return {
                 "event_count": len(events),
-                "events": events,
-                "last_event": events[-1] if events else None,
-                "max_events": 100,
+                "last_event": dict(events[-1]) if events else None,
+                "max_events": MAX_EVENT_LOG,
+                "open_incident_count": (
+                    incident_manager.open_count if incident_manager is not None else 0
+                ),
             }
         if self.sensor_type == "diagnostics":
             diagnostic = data.get("diagnostics", {})
