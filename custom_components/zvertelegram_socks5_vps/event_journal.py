@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 MAX_EVENT_LOG = 500
@@ -52,6 +53,7 @@ def normalize_event_log(value: Any) -> list[dict[str, Any]]:
             isinstance(duration_ms, (int, float))
             and not isinstance(duration_ms, bool)
             and duration_ms >= 0
+            and math.isfinite(float(duration_ms))
         ):
             event["duration_ms"] = round(duration_ms, 1)
         events.append(event)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+import math
 from typing import Any
 
 
@@ -33,7 +34,11 @@ def rank_backup_candidates(
 
     def sort_key(item: Mapping[str, Any]) -> tuple[int, int]:
         score = item.get("quality_score")
-        if isinstance(score, (int, float)) and not isinstance(score, bool):
+        if (
+            isinstance(score, (int, float))
+            and not isinstance(score, bool)
+            and math.isfinite(float(score))
+        ):
             score_band = int(max(0.0, min(100.0, float(score))) // 5)
         else:
             score_band = 10  # neutral 50/100 while there is insufficient history

@@ -64,3 +64,10 @@ def test_restore_filters_unknown_hosts_and_malformed_samples() -> None:
     )
     assert list(restored) == ["known"]
     assert restored["known"][0]["latency_ms"] == 12
+
+
+def test_non_finite_latency_is_discarded() -> None:
+    history = record_probe_sample(
+        {}, "vps-a", "2027-01-01T10:00:00Z", True, float("inf")
+    )
+    assert history["vps-a"][0]["latency_ms"] is None

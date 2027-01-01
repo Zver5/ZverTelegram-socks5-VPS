@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import math
 from statistics import median
 from typing import Any
 
@@ -38,6 +39,7 @@ def normalize_probe_history(
                 not isinstance(latency, (int, float))
                 or isinstance(latency, bool)
                 or latency < 0
+                or not math.isfinite(float(latency))
             ):
                 latency = None
             clean.append({
@@ -66,6 +68,7 @@ def record_probe_sample(
         if isinstance(latency_ms, (int, float))
         and not isinstance(latency_ms, bool)
         and latency_ms >= 0
+        and math.isfinite(float(latency_ms))
         else None
     )
     samples = list(normalized.get(host, []))
