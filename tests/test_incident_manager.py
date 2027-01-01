@@ -63,3 +63,32 @@ def test_open_incidents_survive_storage_restore() -> None:
     restored = IncidentManager(original.incidents)
     assert restored.open_count == 1
     assert restored.incidents[0]["status"] == "open"
+
+
+def test_outage_and_backup_incidents_close_on_recovery() -> None:
+    manager = IncidentManager()
+    outage = _event("outage", "2027-01-01T10:00:00+00:00", host=None)
+    recovered = _event("recovered", "2027-01-01T10:05:00+00:00", host=None)
+    outage_id = manager.apply(outage)
+    assert manager.apply(recovered) == outage_id
+
+    degraded = _event(
+        "backup_vps_degraded", "2027-01-01T11:00:00+00:00", host=None
+    )
+    restored = _event(
+        "backup_vps_recovered", "2027-01-01T11:05:00+00:00", host=None
+    )
+    degraded_id = manager.apply(degraded)
+    assert manager.apply(restored) == degraded_id
+    assert manager.open_count == 0
+
+
+def test_host_key_update_resolves_security_incident() -> None:
+    manager = IncidentManager()
+    opened = _event(
+        "host_key_verification_required", "2027-01-01T10:00:00+00:00"
+    )
+    resolved = _event("host_key_updated", "2027-01-01T10:05:00+00:00")
+    incident_id = manager.apply(opened)
+    assert manager.apply(resolved) == incident_id
+    assert manager.open_count == 0

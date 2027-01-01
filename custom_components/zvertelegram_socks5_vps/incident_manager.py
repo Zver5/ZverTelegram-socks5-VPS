@@ -14,11 +14,21 @@ _OPEN_EVENT_SPECS: dict[str, tuple[str, str]] = {
     "manual_switch_failed": ("switch", "warning"),
     "tunnel_restart_failed": ("tunnel", "warning"),
     "tunnel_outage": ("tunnel", "critical"),
+    "outage": ("tunnel", "critical"),
+    "backup_vps_degraded": ("redundancy", "warning"),
+    "primary_vps_unavailable": ("connectivity", "warning"),
+    "host_key_scan_failed": ("security", "warning"),
+    "host_key_update_failed": ("security", "critical"),
 }
 _RESOLVE_EVENT_SPECS: dict[str, str] = {
     "vps_recovered": "connectivity",
     "tunnel_recovered": "tunnel",
     "host_key_verified": "security",
+    "host_key_updated": "security",
+    "recovered": "tunnel",
+    "backup_vps_recovered": "redundancy",
+    "vps_switched": "switch",
+    "tunnel_restarted": "tunnel",
 }
 
 

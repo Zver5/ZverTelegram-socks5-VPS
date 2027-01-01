@@ -608,15 +608,28 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "tunnel_restart_failed",
             "host_key_verification_required",
             "tunnel_outage",
+            "outage",
+            "backup_vps_degraded",
+            "primary_vps_unavailable",
+            "host_key_scan_failed",
+            "host_key_update_failed",
         }
         critical_types = {
             "tunnel_error",
             "host_key_verification_required",
+            "host_key_update_failed",
             "tunnel_outage",
+            "outage",
         }
         failed = event_type.endswith(
             ("_failed", "_rejected", "_unavailable", "_error")
-        ) or event_type == "tunnel_outage"
+        ) or event_type in {
+            "tunnel_outage",
+            "outage",
+            "backup_vps_degraded",
+            "host_key_verification_required",
+            "host_key_scan_failed",
+        }
         source = (
             "manual"
             if event_type.startswith(("manual_", "maintenance_", "automatic_mode_"))
@@ -644,6 +657,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "result": "failed" if failed else "success" if (
                 "recovered" in event_type or "enabled" in event_type
                 or "disabled" in event_type or "switched" in event_type
+                or "restarted" in event_type or "updated" in event_type
             ) else "info",
             "message": (
                 "SSH host key requires independent verification; "
