@@ -14,7 +14,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .event_journal import MAX_EVENT_LOG
 from .coordinator import TunnelManagerCoordinator
 from .diagnostics import safe_server_diagnostic
 from .event_journal import MAX_EVENT_LOG
