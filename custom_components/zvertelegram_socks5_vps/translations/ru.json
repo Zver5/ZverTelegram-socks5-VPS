@@ -583,7 +583,7 @@
         }
       },
       "active_latency": {
-        "name": "Задержка Telegram",
+        "name": "Время ответа Telegram",
         "state_attributes": {
           "active_server": {
             "name": "Активный VPS"
@@ -600,7 +600,7 @@
         }
       },
       "server_latency": {
-        "name": "Задержка Telegram"
+        "name": "Время ответа Telegram"
       },
       "server_quality": {
         "name": "Качество VPS"

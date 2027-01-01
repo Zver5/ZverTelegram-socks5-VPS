@@ -72,7 +72,7 @@ def record_probe_sample(
     samples.append({
         "timestamp": timestamp[:64],
         "success": bool(success),
-        "latency_ms": latency,
+        "latency_ms": latency if success else None,
     })
     normalized[host] = samples[-MAX_PROBE_SAMPLES:]
     return normalized

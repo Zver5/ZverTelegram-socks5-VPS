@@ -189,6 +189,8 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
             return str(events[-1].get("message", "empty"))[:253] if events else "empty"
         if self.sensor_type == "active_latency":
             value = data.get("telegram_probe_duration_ms")
+            if not data.get("telegram_available"):
+                return None
             return round(float(value), 1) if isinstance(value, (int, float)) else None
 
         servers = data.get("servers", [])
@@ -197,6 +199,8 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
         server = servers[self.index]
         if self.sensor_type == "server_latency":
             value = server.get("telegram_probe_duration_ms")
+            if not server.get("telegram"):
+                return None
             return round(float(value), 1) if isinstance(value, (int, float)) else None
         if self.sensor_type == "server_quality":
             value = server.get("quality_score")

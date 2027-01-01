@@ -583,7 +583,7 @@
         }
       },
       "active_latency": {
-        "name": "Telegram latency",
+        "name": "Telegram response time",
         "state_attributes": {
           "active_server": {
             "name": "Active VPS"
@@ -600,7 +600,7 @@
         }
       },
       "server_latency": {
-        "name": "Telegram latency"
+        "name": "Telegram response time"
       },
       "server_quality": {
         "name": "VPS quality"
