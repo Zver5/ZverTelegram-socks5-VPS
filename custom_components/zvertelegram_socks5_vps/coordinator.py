@@ -572,13 +572,33 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         telemetry = self._server_telemetry.setdefault(host, {})
         telemetry["last_probe_at"] = timestamp
+        error_code = item.get("error_code") or item.get("state")
+        host_key_problem = (
+            item.get("host_key_update_pending")
+            or str(error_code).startswith("ssh_host_key")
+        )
+        consecutive = int(telemetry.get("consecutive_probe_failures", 0))
         if succeeded:
             telemetry["last_success_at"] = timestamp
-        else:
+            if consecutive >= 2 and not host_key_problem:
+                self._record_event(
+                    "vps_recovered",
+                    "VPS passed the Telegram API probe after a previous outage.",
+                    host,
+                )
+            telemetry["consecutive_probe_failures"] = 0
+        elif not host_key_problem:
             telemetry["last_failure_at"] = timestamp
-            telemetry["last_failure_code"] = (
-                item.get("error_code") or item.get("state")
-            )
+            telemetry["last_failure_code"] = error_code
+            consecutive += 1
+            telemetry["consecutive_probe_failures"] = consecutive
+            if consecutive == 2:
+                self._record_event(
+                    "vps_unavailable",
+                    "VPS failed two consecutive Telegram API probes.",
+                    host,
+                    reason_code=str(error_code)[:64] if error_code else None,
+                )
         telemetry.update(
             summarize_probe_history(self._probe_history.get(host, []))
         )
