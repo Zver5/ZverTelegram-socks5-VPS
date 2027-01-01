@@ -568,19 +568,42 @@
           "event_count": {
             "name": "Event count"
           },
-          "events": {
-            "name": "Recent events"
-          },
           "last_event": {
             "name": "Latest event"
           },
           "max_events": {
             "name": "Maximum journal size"
+          },
+          "open_incident_count": {
+            "name": "Open incidents"
           }
         },
         "state": {
           "empty": "No events"
         }
+      },
+      "active_latency": {
+        "name": "Telegram response time",
+        "state_attributes": {
+          "active_server": {
+            "name": "Active VPS"
+          },
+          "sample_count": {
+            "name": "Sample count"
+          },
+          "success_ratio": {
+            "name": "Probe success ratio"
+          },
+          "median_latency_ms": {
+            "name": "Median latency"
+          }
+        }
+      },
+      "server_latency": {
+        "name": "Telegram response time"
+      },
+      "server_quality": {
+        "name": "VPS quality"
       }
     },
     "button": {

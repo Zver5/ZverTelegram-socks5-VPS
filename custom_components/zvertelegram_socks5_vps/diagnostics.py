@@ -44,6 +44,11 @@ def safe_server_diagnostic(item: dict[str, Any], index: int) -> dict[str, Any]:
         "last_success_at": item.get("last_success_at"),
         "last_failure_at": item.get("last_failure_at"),
         "last_failure_code": item.get("last_failure_code"),
+        "sample_count": item.get("sample_count"),
+        "success_ratio": item.get("success_ratio"),
+        "median_latency_ms": item.get("median_latency_ms"),
+        "latency_jitter_ms": item.get("latency_jitter_ms"),
+        "quality_score": item.get("quality_score"),
     }
 
 
@@ -518,6 +523,13 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
                 "start_failures": safe_item["start_failures"],
                 "start_retry_in_seconds": safe_item["start_retry_in_seconds"],
                 "host_key_update_pending": safe_item["host_key_update_pending"],
+                "sample_count": safe_item["sample_count"],
+                "success_ratio": safe_item["success_ratio"],
+                "median_latency_ms": safe_item["median_latency_ms"],
+                "latency_jitter_ms": safe_item["latency_jitter_ms"],
+                "quality_score": safe_item["quality_score"],
+                "last_probe_at": safe_item["last_probe_at"],
+                "last_success_at": safe_item["last_success_at"],
             }
         )
 
@@ -525,6 +537,82 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
     active_host = getattr(coordinator, "_active_host", None)
     if active_host in getattr(coordinator, "servers", []):
         active_index = coordinator.servers.index(active_host) + 1
+
+    server_positions = {
+        host: index + 1
+        for index, host in enumerate(getattr(coordinator, "servers", []))
+    }
+
+    def safe_history_item(item: Any, *, incident: bool = False) -> dict[str, Any]:
+        if not isinstance(item, dict):
+            return {}
+        host = item.get("host")
+        position = server_positions.get(host)
+        category = str(item.get("category") or "")
+        event_type = str(item.get("type") or "")
+        if incident:
+            summaries = {
+                "security": "SSH host-key verification incident.",
+                "connectivity": "VPS connectivity incident.",
+                "tunnel": "Telegram SOCKS5 tunnel incident.",
+                "redundancy": "Backup VPS redundancy incident.",
+                "switch": "VPS switching incident.",
+            }
+            summary = summaries.get(category, "VPS incident.")
+        else:
+            summaries = {
+                "vps_switched": "The persistent tunnel switched to another VPS.",
+                "vps_unavailable": "A VPS failed its Telegram API probe.",
+                "vps_recovered": "A VPS passed its Telegram API probe again.",
+                "primary_vps_unavailable": "The primary VPS is unavailable.",
+                "outage": "The Telegram API tunnel became unavailable.",
+                "recovered": "The Telegram API tunnel recovered.",
+                "backup_vps_degraded": "Backup VPS redundancy is degraded.",
+                "backup_vps_recovered": "Backup VPS availability recovered.",
+                "manual_switch_failed": "A manual VPS switch failed.",
+                "tunnel_restart_failed": "The SOCKS5 tunnel restart failed.",
+                "tunnel_restarted": "The SOCKS5 tunnel restarted successfully.",
+                "host_key_verification_required": (
+                    "SSH host key requires independent verification; "
+                    "no key was trusted automatically."
+                ),
+                "host_key_scan_failed": "SSH host-key scan failed.",
+                "host_key_update_failed": "SSH host-key update failed.",
+                "host_key_updated": "SSH host key was verified and updated.",
+            }
+            summary = summaries.get(event_type, event_type.replace("_", " ")[:120])
+        result = {
+            "timestamp": item.get("timestamp") or item.get("first_seen"),
+            "type": event_type or category,
+            "category": category,
+            "severity": item.get("severity"),
+            "status": item.get("status"),
+            "result": item.get("result"),
+            "summary": summary,
+            "vps": f"VPS {position}" if position else None,
+            "occurrences": item.get("occurrences") if incident else None,
+            "resolved_at": item.get("resolved_at") if incident else None,
+        }
+        return {key: value for key, value in result.items() if value is not None}
+
+    event_history = getattr(coordinator, "_event_log", [])
+    incident_manager = getattr(coordinator, "_incident_manager", None)
+    incidents = incident_manager.incidents if incident_manager is not None else []
+    safe_events = [
+        safe_history_item(item)
+        for item in event_history[-20:]
+        if isinstance(item, dict)
+    ]
+    open_incidents = [
+        item for item in incidents if item.get("status") == "open"
+    ][-10:]
+    resolved_incidents = [
+        item for item in incidents if item.get("status") == "resolved"
+    ][-10:]
+    safe_incidents = [
+        safe_history_item(item, incident=True)
+        for item in [*open_incidents, *resolved_incidents]
+    ]
 
     report["runtime"] = {
         "status": data.get("status"),
@@ -552,5 +640,10 @@ async def async_get_config_entry_diagnostics(hass: Any, entry: Any) -> dict[str,
         "last_failover_at": data.get("last_failover_at"),
         "check_duration_ms": data.get("check_duration_ms"),
         "servers": server_rows,
+        "open_incident_count": (
+            incident_manager.open_count if incident_manager is not None else 0
+        ),
+        "recent_events": safe_events,
+        "recent_incidents": safe_incidents,
     }
     return report

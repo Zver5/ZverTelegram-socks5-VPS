@@ -7,11 +7,11 @@
 
 It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTTPS — distinguishing SSH server reachability from actual Telegram API connectivity through that VPS.
 
-**Version:** 0.6.5 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+**Version:** 0.7.0 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
 
 | Property | Value |
 |---|---|
-| Version | `0.6.5` |
+| Version | `0.7.0` |
 | Home Assistant domain | `zvertelegram_socks5_vps` |
 | Default local endpoint | `127.0.0.1:1081` |
 | Transport | SSH dynamic forwarding / SOCKS5 / TCP |
@@ -40,6 +40,8 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 
 - Primary and backup VPS servers in priority order.
 - End-to-end SSH → SOCKS5 → TLS/HTTPS → Telegram API checks.
+- Rolling per-VPS telemetry: the latest 20 probes, success ratio, median Telegram response time, latency stability, and a quality score.
+- Hybrid backup selection: the primary remains active while healthy; backups are ranked by recent quality when failover is needed.
 - Automatic failover after two consecutive failed checks.
 - Persistent history of the latest 20 successful VPS switches and failover counters, retained across Home Assistant restarts.
 - Backup VPS health monitoring with notifications when redundancy is degraded and when connectivity is restored.
@@ -49,7 +51,7 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 - Safe management of integration-owned SSH processes and recovery after an unexpected HA shutdown.
 - Verification that the SOCKS5 TCP LISTEN socket belongs to the exact SSH process.
 - Diagnostic sensors, actionable error details, and a separate all-VPS check.
-- Telemetry for last probe/success timestamps, per-VPS failure codes, failover reason, and recovery duration.
+- Numeric response-time and quality sensors for the active VPS and every configured backup, with Home Assistant Recorder statistics.
 - Stable per-VPS sensor unique IDs: changing server order does not create replacement entities or discard their history.
 - Dedicated SSH `known_hosts`, explicit confirmation of changed host keys, and a backup before replacement.
 - Notifications for sustained Telegram API outages, recovery, and VPS switches.
@@ -150,7 +152,7 @@ No `configuration.yaml` changes are required.
 
 - Health checks run every 30 seconds by default; the interval is configurable.
 - The active server is checked through the persistent SSH SOCKS5 tunnel. Each non-active VPS is checked through a temporary SSH SOCKS5 tunnel and an HTTPS/TLS request to Telegram API.
-- After two consecutive failures of the active tunnel, the first VPS to pass the full check is selected.
+- After two consecutive failures of the active tunnel, healthy backups are ranked by recent quality. A faster backup does not displace a healthy primary; configured priority breaks close-score ties.
 - The previous SSH process must be confirmed stopped before a new process can bind the same port.
 - If the old process cannot be stopped safely, switching is aborted and its recovery record is preserved.
 - If the new VPS cannot be started, the integration attempts to restore the previous VPS.
@@ -171,7 +173,7 @@ Maintenance preferences survive Home Assistant restarts. The manual **Check all 
 
 ## Event journal
 
-The **Event journal** sensor exposes up to the latest 100 events and restores them after Home Assistant restarts. It records VPS switches, failed manual operations, maintenance changes, VPS availability transitions, backup degradation/recovery notifications, and tunnel restart/outage events. Its `events` and `last_event` attributes provide the journal; the existing successful-switch history remains separate. Every new journal record is also fired on the Home Assistant event bus as `zvertelegram_socks5_vps_event`, with `timestamp`, `type`, `message`, and optional `host` fields. This is separate from `zvertelegram_socks5_vps_notification`, which remains dedicated to user-facing notifications.
+The **Event journal** sensor shows the latest event, event count, and open-incident count. The full bounded history (up to 500 events) is stored separately and is not copied into sensor attributes on every update. Important transitions also appear in Home Assistant Activity through `logbook.log`. Repeated failures for the same VPS are grouped into one incident; recovery closes it. Events and open incidents survive Home Assistant restarts. Each journal record is fired on the Home Assistant event bus as `zvertelegram_socks5_vps_event`, with `event_id`, `timestamp`, `type`, `category`, `severity`, `source`, `result`, `message`, and optional `host`, `incident_id`, `reason_code`, `from_server`, `to_server`, and `duration_ms`. Security events do not include raw SSH fingerprints. This remains separate from `zvertelegram_socks5_vps_notification`, which is dedicated to user-facing notifications.
 
 Example automation (triggered for every new journal record):
 
@@ -201,7 +203,9 @@ All integration entities are grouped under one Home Assistant device.
 | VPS switching | Checking, connecting, restoring, or error |
 | Telegram API tunnel | Result of the Telegram probe through the active tunnel |
 | Connection problem | Latest error, code, and suggested action |
-| One sensor per VPS | SSH, Telegram, priority, state, failed startup count, and seconds until the next automatic retry |
+| One sensor per VPS | SSH, Telegram, state, priority, retry information, response time, success ratio, and quality score |
+| Telegram response time | Numeric duration of a successful HTTPS probe through the active SOCKS5 tunnel, in milliseconds |
+| VPS quality | Rolling quality score used to compare backup candidates |
 
 The VPS switching sensor also exposes the last successful switch time, total successful switches, and automatic failover count. Additional attributes include consecutive failures, last-check time, and probe durations. Per-VPS sensor IDs do not depend on list position; legacy entries are migrated to stable IDs when Home Assistant retains the original server name.
 

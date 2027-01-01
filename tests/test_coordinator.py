@@ -2292,3 +2292,142 @@ def test_record_event_fires_home_assistant_journal_event(
     assert event_data["message"] == "Переключение VPS"
     assert event_data["host"] == "backup.example"
     assert event_data["timestamp"]
+
+
+def test_important_event_is_published_to_home_assistant_activity(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    services = types.SimpleNamespace(
+        has_service=Mock(return_value=True),
+        async_call=AsyncMock(),
+    )
+    coordinator.hass = types.SimpleNamespace(services=services)
+
+    asyncio.run(
+        coordinator._async_publish_activity(
+            {"severity": "warning", "message": "Backup VPS unavailable"}
+        )
+    )
+
+    services.async_call.assert_awaited_once()
+    args, kwargs = services.async_call.await_args
+    assert args[0:2] == ("logbook", "log")
+    assert args[2]["name"] == "ZverTelegram SOCKS5 VPS"
+    assert "[WARNING] Backup VPS unavailable" == args[2]["message"]
+    assert kwargs == {"blocking": False}
+
+
+def test_activity_failure_is_skipped_when_logbook_service_is_unavailable(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    services = types.SimpleNamespace(
+        has_service=Mock(return_value=False),
+        async_call=AsyncMock(),
+    )
+    coordinator.hass = types.SimpleNamespace(services=services)
+
+    asyncio.run(
+        coordinator._async_publish_activity(
+            {"severity": "critical", "message": "Tunnel unavailable"}
+        )
+    )
+
+    services.async_call.assert_not_awaited()
+
+
+def test_journal_event_contains_structured_metadata_and_manual_source(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._event_log = []
+    coordinator._incident_manager = coordinator_module.IncidentManager()
+
+    coordinator._record_event(
+        "vps_switched",
+        "Tunnel switched to backup",
+        "backup.example",
+        source_override="manual",
+        from_server="primary.example",
+        to_server="backup.example",
+        reason_code="manual",
+        duration_ms=1250.0,
+    )
+
+    payload = coordinator.hass.bus.async_fire.call_args.args[1]
+    assert payload["event_id"]
+    assert payload["category"] == "switch"
+    assert payload["severity"] == "info"
+    assert payload["source"] == "manual"
+    assert payload["result"] == "success"
+    assert payload["host"] == "backup.example"
+    assert payload["from_server"] == "primary.example"
+    assert payload["to_server"] == "backup.example"
+    assert payload["reason_code"] == "manual"
+    assert payload["duration_ms"] == 1250.0
+
+
+def test_host_key_fingerprint_is_redacted_before_event_bus_publication(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._event_log = []
+    coordinator._incident_manager = coordinator_module.IncidentManager()
+
+    coordinator._record_event(
+        "host_key_verification_required",
+        "Fingerprint SHA256:must-not-be-published",
+        "backup.example",
+    )
+
+    payload = coordinator.hass.bus.async_fire.call_args.args[1]
+    assert "must-not-be-published" not in payload["message"]
+    assert payload["category"] == "security"
+    assert payload["severity"] == "critical"
+
+
+def test_vps_connectivity_incident_opens_after_two_failures_and_resolves(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    coordinator._probe_history = {}
+    coordinator._server_telemetry = {}
+    coordinator._event_log = []
+    coordinator._incident_manager = coordinator_module.IncidentManager()
+
+    failure = {
+        "host": "backup.example",
+        "telegram": False,
+        "state": "telegram_timeout",
+        "error_code": "telegram_timeout",
+        "telegram_probe_duration_ms": 8000.0,
+    }
+    coordinator._record_probe_telemetry(
+        dict(failure), "2027-01-01T10:00:00+00:00"
+    )
+    assert coordinator._event_log == []
+
+    coordinator._record_probe_telemetry(
+        dict(failure), "2027-01-01T10:01:00+00:00"
+    )
+    assert [event["type"] for event in coordinator._event_log] == [
+        "vps_unavailable"
+    ]
+    assert coordinator._incident_manager.open_count == 1
+
+    coordinator._record_probe_telemetry(
+        {
+            **failure,
+            "telegram": True,
+            "state": "telegram_available",
+            "error_code": None,
+            "telegram_probe_duration_ms": 45.0,
+        },
+        "2027-01-01T10:02:00+00:00",
+    )
+    assert [event["type"] for event in coordinator._event_log] == [
+        "vps_unavailable",
+        "vps_recovered",
+    ]
+    assert coordinator._incident_manager.open_count == 0

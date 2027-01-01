@@ -12,6 +12,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
@@ -52,6 +53,7 @@ from .host_keys import (
     replace_host_keys,
     scan_host_keys,
 )
+from .incident_manager import IncidentManager
 from .notifications import TunnelOutageTracker
 from .process import (
     find_listener_processes,
@@ -61,8 +63,14 @@ from .process import (
     terminate_managed_process,
 )
 from .retry import ServerStartBackoff
+from .selection import rank_backup_candidates
 from .server_probe import ServerProbe
 from .switch_history import append_switch_event, normalize_switch_history
+from .telemetry import (
+    normalize_probe_history,
+    record_probe_sample,
+    summarize_probe_history,
+)
 
 _LOGGER = logging.getLogger(__name__)
 FAILOVER_FAILURES = 2
@@ -115,8 +123,14 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._event_log_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_event_log"
         )
-        self._event_log: list[dict[str, str]] = []
+        self._event_log: list[dict[str, Any]] = []
+        self._incident_manager = IncidentManager()
         self._event_log_save_lock = asyncio.Lock()
+        self._telemetry_store = Store(
+            hass, 1, f"{DOMAIN}_{entry.entry_id}_telemetry"
+        )
+        self._telemetry_save_lock = asyncio.Lock()
+        self._probe_history: dict[str, list[dict[str, Any]]] = {}
         self._maintenance_hosts: set[str] = set()
         self._switch_history_store = Store(
             hass, 1, f"{DOMAIN}_{entry.entry_id}_switch_history"
@@ -401,6 +415,13 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         journal_record = await self._event_log_store.async_load()
         if isinstance(journal_record, dict):
             self._event_log = normalize_event_log(journal_record.get("events"))
+            self._incident_manager = IncidentManager(journal_record.get("incidents"))
+
+        telemetry_record = await self._telemetry_store.async_load()
+        if isinstance(telemetry_record, dict):
+            self._probe_history = normalize_probe_history(
+                telemetry_record.get("hosts"), self.servers
+            )
 
         history_record = await self._switch_history_store.async_load()
         if isinstance(history_record, dict):
@@ -535,32 +556,220 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return whether a configured VPS is temporarily excluded."""
         return host in self._maintenance_hosts
 
-    def _record_event(
-        self, event_type: str, message: str, host: str | None = None
+    def _record_probe_telemetry(
+        self, item: dict[str, Any], timestamp: str
     ) -> None:
-        """Append a safe journal event and schedule best-effort persistence."""
-        event: dict[str, str] = {
+        """Update bounded per-VPS probe history and its derived measurements."""
+        host = item["host"]
+        succeeded = bool(item.get("telegram"))
+        latency = item.get("telegram_probe_duration_ms")
+        self._probe_history = record_probe_sample(
+            getattr(self, "_probe_history", {}),
+            host,
+            timestamp,
+            succeeded,
+            latency,
+        )
+        telemetry = self._server_telemetry.setdefault(host, {})
+        telemetry["last_probe_at"] = timestamp
+        error_code = item.get("error_code") or item.get("state")
+        host_key_problem = (
+            item.get("host_key_update_pending")
+            or str(error_code).startswith("ssh_host_key")
+        )
+        consecutive = int(telemetry.get("consecutive_probe_failures", 0))
+        if succeeded:
+            telemetry["last_success_at"] = timestamp
+            if consecutive >= 2 and not host_key_problem:
+                self._record_event(
+                    "vps_recovered",
+                    "VPS passed the Telegram API probe after a previous outage.",
+                    host,
+                )
+            telemetry["consecutive_probe_failures"] = 0
+        elif not host_key_problem:
+            telemetry["last_failure_at"] = timestamp
+            telemetry["last_failure_code"] = error_code
+            consecutive += 1
+            telemetry["consecutive_probe_failures"] = consecutive
+            if consecutive == 2:
+                self._record_event(
+                    "vps_unavailable",
+                    "VPS failed two consecutive Telegram API probes.",
+                    host,
+                    reason_code=str(error_code)[:64] if error_code else None,
+                )
+        telemetry.update(
+            summarize_probe_history(self._probe_history.get(host, []))
+        )
+        item.update(telemetry)
+
+    async def _async_save_probe_history(self) -> None:
+        """Persist only bounded, non-secret health samples."""
+        try:
+            async with self._telemetry_save_lock:
+                await self._telemetry_store.async_save(
+                    {"schema_version": 1, "hosts": self._probe_history}
+                )
+        except Exception:  # noqa: BLE001 - telemetry must not affect tunnel work
+            _LOGGER.exception("Could not persist VPS telemetry history")
+
+
+    def _record_event(
+        self,
+        event_type: str,
+        message: str,
+        host: str | None = None,
+        source_override: str | None = None,
+        from_server: str | None = None,
+        to_server: str | None = None,
+        reason_code: str | None = None,
+        duration_ms: float | None = None,
+    ) -> None:
+        """Append a structured event and schedule best-effort side effects."""
+        warning_types = {
+            "vps_unavailable",
+            "tunnel_error",
+            "manual_switch_failed",
+            "manual_switch_rejected",
+            "maintenance_rejected",
+            "tunnel_restart_failed",
+            "host_key_verification_required",
+            "tunnel_outage",
+            "outage",
+            "backup_vps_degraded",
+            "primary_vps_unavailable",
+            "host_key_scan_failed",
+            "host_key_update_failed",
+        }
+        critical_types = {
+            "tunnel_error",
+            "host_key_verification_required",
+            "host_key_update_failed",
+            "tunnel_outage",
+            "outage",
+        }
+        failed = event_type.endswith(
+            ("_failed", "_rejected", "_unavailable", "_error")
+        ) or event_type in {
+            "tunnel_outage",
+            "outage",
+            "backup_vps_degraded",
+            "host_key_verification_required",
+            "host_key_scan_failed",
+        }
+        source = source_override or (
+            "manual"
+            if event_type.startswith(("manual_", "maintenance_", "automatic_mode_"))
+            else "automatic"
+            if event_type.startswith(("vps_", "automatic_", "tunnel_", "backup_vps_"))
+            or event_type in {"outage", "recovered", "primary_vps_unavailable"}
+            else "system"
+        )
+        event: dict[str, Any] = {
+            "event_id": uuid4().hex,
             "timestamp": datetime.now(UTC).isoformat(),
             "type": event_type[:64],
-            "message": message[:253],
+            "category": (
+                "security"
+                if "host_key" in event_type
+                else "switch"
+                if "switch" in event_type or "failover" in event_type
+                else "redundancy"
+                if event_type.startswith("backup_vps_")
+                else "maintenance"
+                if event_type.startswith("maintenance_")
+                else "recovery"
+                if "recovered" in event_type or event_type == "recovered"
+                else "connectivity"
+                if event_type.startswith(("vps_", "tunnel_"))
+                or event_type in {"outage", "primary_vps_unavailable"}
+                else "system"
+            ),
+            "severity": (
+                "critical" if event_type in critical_types
+                else "warning" if event_type in warning_types
+                else "info"
+            ),
+            "source": source,
+            "result": "failed" if failed else "success" if (
+                "recovered" in event_type or "enabled" in event_type
+                or "disabled" in event_type or "switched" in event_type
+                or "restarted" in event_type or "updated" in event_type
+            ) else "info",
+            "message": (
+                "SSH host key requires independent verification; "
+                "no key was trusted automatically."
+                if "host_key" in event_type.casefold()
+                else message[:253]
+            ),
         }
         if host:
             event["host"] = host[:253]
+        if from_server:
+            event["from_server"] = from_server[:253]
+        if to_server:
+            event["to_server"] = to_server[:253]
+        if reason_code:
+            event["reason_code"] = reason_code[:64]
+        elif event_type in {"vps_unavailable", "tunnel_error"}:
+            event["reason_code"] = event_type
+        if (
+            isinstance(duration_ms, (int, float))
+            and not isinstance(duration_ms, bool)
+            and duration_ms >= 0
+        ):
+            event["duration_ms"] = round(float(duration_ms), 1)
+
+        incident_manager = getattr(self, "_incident_manager", None)
+        if incident_manager is not None:
+            incident_manager.apply(event)
         self._event_log = append_event_log(getattr(self, "_event_log", []), event)
-        # Publish each journal record on the HA event bus as well as persisting it.
-        # Keep this distinct from *_notification, which carries user-facing alerts.
+
+        # Preserve the automation contract and publish structured metadata.
         self.hass.bus.async_fire(EVENT_JOURNAL, dict(event))
         if self.data is not None:
-            self.async_set_updated_data({**self.data, "event_log": list(self._event_log)})
+            self.async_set_updated_data(
+                {**self.data, "event_log": list(self._event_log)}
+            )
+
         create_task = getattr(self.hass, "async_create_task", None)
         if callable(create_task):
             create_task(self._async_save_event_log())
+            create_task(self._async_publish_activity(dict(event)))
+
+    async def _async_publish_activity(self, event: dict[str, Any]) -> None:
+        """Write state transitions to Home Assistant Activity, best effort."""
+        try:
+            if not self.hass.services.has_service("logbook", "log"):
+                return
+            severity = str(event.get("severity", "info")).upper()
+            await self.hass.services.async_call(
+                "logbook", "log",
+                {
+                    "name": "ZverTelegram SOCKS5 VPS",
+                    "message": f"[{severity}] {event.get('message', '')}",
+                    "domain": DOMAIN,
+                },
+                blocking=False,
+            )
+        except Exception:  # noqa: BLE001 - Activity must never block tunnel control
+            _LOGGER.debug(
+                "Could not publish VPS event to Home Assistant Activity",
+                exc_info=True,
+            )
 
     async def _async_save_event_log(self) -> None:
-        """Persist the latest bounded journal snapshot without affecting tunnel work."""
+        """Persist events and incident lifecycle without affecting tunnel work."""
         try:
             async with self._event_log_save_lock:
-                await self._event_log_store.async_save({"events": list(self._event_log)})
+                await self._event_log_store.async_save(
+                    {
+                        "schema_version": 2,
+                        "events": list(self._event_log),
+                        "incidents": self._incident_manager.incidents,
+                    }
+                )
         except Exception:  # noqa: BLE001 - journal persistence must never break failover
             _LOGGER.exception("Could not persist VPS event journal")
 
@@ -1407,6 +1616,16 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except Exception as err:  # noqa: BLE001 - notifications must not break tunnel checks
             _LOGGER.warning("Could not create persistent tunnel notification: %s", err)
+        manual_event = (
+            event_type.startswith(("manual_", "maintenance_"))
+            or event_type in {
+                "tunnel_restarted",
+                "tunnel_restart_failed",
+                "host_key_updated",
+                "host_key_update_failed",
+            }
+            or extra.get("switch_reason") in {"manual", "manual_preference"}
+        )
         self._record_event(
             event_type,
             f"{title}: {message}",
@@ -1414,6 +1633,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or extra.get("target_server")
             or extra.get("active_server")
             or extra.get("previous_server"),
+            source_override="manual" if manual_event else None,
+            from_server=extra.get("previous_server"),
+            to_server=extra.get("active_server") or extra.get("target_server"),
+            reason_code=extra.get("failure_reason") or extra.get("switch_reason"),
+            duration_ms=(
+                float(extra["recovery_duration_seconds"]) * 1000
+                if isinstance(extra.get("recovery_duration_seconds"), (int, float))
+                and not isinstance(extra.get("recovery_duration_seconds"), bool)
+                and extra["recovery_duration_seconds"] >= 0
+                else None
+            ),
         )
         self.hass.bus.async_fire(
             f"{DOMAIN}_notification",
@@ -2233,19 +2463,9 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         probe_at = datetime.now(UTC).isoformat()
         self._last_probe_at = probe_at
         for item in statuses:
-            host = item["host"]
             if item.get("state") == "maintenance":
                 continue
-            telemetry = self._server_telemetry.setdefault(host, {})
-            telemetry["last_probe_at"] = probe_at
-            if item.get("telegram"):
-                telemetry["last_success_at"] = probe_at
-            else:
-                telemetry["last_failure_at"] = probe_at
-                telemetry["last_failure_code"] = (
-                    item.get("error_code") or item.get("state")
-                )
-            item.update(telemetry)
+            self._record_probe_telemetry(item, probe_at)
 
         for item in statuses:
             _LOGGER.debug(
@@ -2269,11 +2489,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 )
                 if self._server_error_signatures.get(host) != signature:
-                    self._record_event(
-                        "vps_unavailable",
-                        f"{error_code}: {item.get('detail') or 'VPS недоступен.'}",
-                        host,
-                    )
+                    # The connectivity incident is opened by probe telemetry
+                    # only after two consecutive failed Telegram API probes.
                     _LOGGER.warning(
                         "VPS %s (%s) problem [%s]: %s Suggested action: %s Technical detail: %s",
                         item["label"],
@@ -2286,9 +2503,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._server_error_signatures[host] = signature
             elif host in self._server_error_signatures:
                 _LOGGER.info("VPS %s (%s) connectivity recovered", item["label"], host)
-                self._record_event(
-                    "vps_recovered", "Связь с VPS восстановлена.", host
-                )
+                # Recovery events are emitted by probe telemetry only when
+                # an incident was opened after the failure threshold.
                 self._server_error_signatures.pop(host, None)
 
         status_by_host = {item["host"]: item for item in statuses}
@@ -2368,15 +2584,20 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._last_error_info
                     and self._last_error_info.get("code") == "socks_port_in_use"
                 ):
-                    fallback_host = next(
-                        (
-                            item["host"]
-                            for item in statuses
-                            if item["telegram"]
-                            and item["host"] not in attempted_hosts
-                            and self._start_retry_remaining(item["host"], now) == 0
-                        ),
-                        None,
+                    backoff_hosts = {
+                        host
+                        for host in self.servers
+                        if self._start_retry_remaining(host, now) > 0
+                    }
+                    fallback_candidates = rank_backup_candidates(
+                        statuses,
+                        excluded_hosts=attempted_hosts | {failed_active_host}
+                        | self._maintenance_hosts,
+                        backoff_hosts=backoff_hosts,
+                        manual_preference=self._manual_server,
+                    )
+                    fallback_host = (
+                        fallback_candidates[0] if fallback_candidates else None
                     )
                     if fallback_host:
                         attempted_hosts.add(fallback_host)
@@ -2434,21 +2655,23 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._last_error_info
                         and self._last_error_info.get("code") == "socks_port_in_use"
                     )
-                    candidate = (
-                        None
+                    backoff_hosts = {
+                        host
+                        for host in self.servers
+                        if self._start_retry_remaining(host, now) > 0
+                    }
+                    ranked_candidates = (
+                        []
                         if local_port_conflict
-                        else next(
-                            (
-                                item["host"]
-                                for item in statuses
-                                if item["telegram"]
-                                and item["host"] != self._active_host
-                                and item["host"] not in attempted_hosts
-                                and self._start_retry_remaining(item["host"], now) == 0
-                            ),
-                            None,
+                        else rank_backup_candidates(
+                            statuses,
+                            excluded_hosts=attempted_hosts | {self._active_host}
+                            | self._maintenance_hosts,
+                            backoff_hosts=backoff_hosts,
+                            manual_preference=self._manual_server,
                         )
                     )
+                    candidate = ranked_candidates[0] if ranked_candidates else None
                     if candidate:
                         attempted_hosts.add(candidate)
                         await self._switch_to(
@@ -2480,18 +2703,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 active_row = await self._check_active(self._active_host, active_index)
                 active_probe_at = datetime.now(UTC).isoformat()
                 self._last_probe_at = active_probe_at
-                telemetry = self._server_telemetry.setdefault(
-                    self._active_host, {}
-                )
-                telemetry["last_probe_at"] = active_probe_at
-                if active_row.get("telegram"):
-                    telemetry["last_success_at"] = active_probe_at
-                else:
-                    telemetry["last_failure_at"] = active_probe_at
-                    telemetry["last_failure_code"] = (
-                        active_row.get("error_code") or active_row.get("state")
-                    )
-                active_row.update(telemetry)
+                self._record_probe_telemetry(active_row, active_probe_at)
                 statuses[active_index] = active_row
         elif active_process_running and self._active_host:
             _LOGGER.error(
@@ -2512,6 +2724,10 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             item["host_key_fingerprints"] = (
                 list(pending["fingerprints"]) if pending else []
             )
+
+        create_task = getattr(self.hass, "async_create_task", None)
+        if callable(create_task):
+            create_task(self._async_save_probe_history())
 
         telegram_available = bool(
             active_process_running and active_row and active_row["telegram"]
@@ -2642,6 +2858,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         pass
                     if getattr(self, "_event_log_store", None) is not None:
                         await self._async_save_event_log()
+                    if getattr(self, "_telemetry_store", None) is not None:
+                        await self._async_save_probe_history()
             return
 
         # Do not repeat the parent shutdown, but retry process cleanup. This matters
@@ -2654,6 +2872,8 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 pass
             if getattr(self, "_event_log_store", None) is not None:
                 await self._async_save_event_log()
+            if getattr(self, "_telemetry_store", None) is not None:
+                await self._async_save_probe_history()
 
     async def async_stop(self) -> None:
         """Stop the managed SSH tunnel during config-entry unload."""

@@ -568,19 +568,42 @@
           "event_count": {
             "name": "Количество событий"
           },
-          "events": {
-            "name": "Последние события"
-          },
           "last_event": {
             "name": "Последнее событие"
           },
           "max_events": {
             "name": "Максимальный размер журнала"
+          },
+          "open_incident_count": {
+            "name": "Количество открытых инцидентов"
           }
         },
         "state": {
           "empty": "Нет событий"
         }
+      },
+      "active_latency": {
+        "name": "Время ответа Telegram",
+        "state_attributes": {
+          "active_server": {
+            "name": "Активный VPS"
+          },
+          "sample_count": {
+            "name": "Количество измерений"
+          },
+          "success_ratio": {
+            "name": "Успешность проверок"
+          },
+          "median_latency_ms": {
+            "name": "Медианная задержка"
+          }
+        }
+      },
+      "server_latency": {
+        "name": "Время ответа Telegram"
+      },
+      "server_quality": {
+        "name": "Качество VPS"
       }
     },
     "button": {
