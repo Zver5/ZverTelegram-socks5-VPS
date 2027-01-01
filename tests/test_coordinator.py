@@ -2292,3 +2292,46 @@ def test_record_event_fires_home_assistant_journal_event(
     assert event_data["message"] == "Переключение VPS"
     assert event_data["host"] == "backup.example"
     assert event_data["timestamp"]
+
+
+def test_important_event_is_published_to_home_assistant_activity(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    services = types.SimpleNamespace(
+        has_service=Mock(return_value=True),
+        async_call=AsyncMock(),
+    )
+    coordinator.hass = types.SimpleNamespace(services=services)
+
+    asyncio.run(
+        coordinator._async_publish_activity(
+            {"severity": "warning", "message": "Backup VPS unavailable"}
+        )
+    )
+
+    services.async_call.assert_awaited_once()
+    args, kwargs = services.async_call.await_args
+    assert args[0:2] == ("logbook", "log")
+    assert args[2]["name"] == "ZverTelegram SOCKS5 VPS"
+    assert "[WARNING] Backup VPS unavailable" == args[2]["message"]
+    assert kwargs == {"blocking": False}
+
+
+def test_activity_failure_is_skipped_when_logbook_service_is_unavailable(
+    coordinator_module: types.ModuleType,
+) -> None:
+    coordinator = _bare_coordinator(coordinator_module)
+    services = types.SimpleNamespace(
+        has_service=Mock(return_value=False),
+        async_call=AsyncMock(),
+    )
+    coordinator.hass = types.SimpleNamespace(services=services)
+
+    asyncio.run(
+        coordinator._async_publish_activity(
+            {"severity": "critical", "message": "Tunnel unavailable"}
+        )
+    )
+
+    services.async_call.assert_not_awaited()
