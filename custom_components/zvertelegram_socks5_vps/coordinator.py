@@ -639,7 +639,7 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if event_type.startswith(("manual_", "maintenance_", "automatic_mode_"))
             else "automatic"
             if event_type.startswith(("vps_", "automatic_", "tunnel_", "backup_vps_"))
-            or event_type in {"outage", "recovered"}
+            or event_type in {"outage", "recovered", "primary_vps_unavailable"}
             else "system"
         )
         event: dict[str, Any] = {
@@ -649,15 +649,17 @@ class TunnelManagerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "category": (
                 "security"
                 if "host_key" in event_type
-                else "connectivity"
-                if event_type.startswith(("vps_", "tunnel_"))
-                or event_type in {"outage", "recovered", "primary_vps_unavailable"}
+                else "switch"
+                if "switch" in event_type or "failover" in event_type
                 else "redundancy"
                 if event_type.startswith("backup_vps_")
                 else "maintenance"
                 if event_type.startswith("maintenance_")
-                else "switch"
-                if "switch" in event_type or "failover" in event_type
+                else "recovery"
+                if "recovered" in event_type or event_type == "recovered"
+                else "connectivity"
+                if event_type.startswith(("vps_", "tunnel_"))
+                or event_type in {"outage", "primary_vps_unavailable"}
                 else "system"
             ),
             "severity": (
