@@ -660,10 +660,10 @@
         }
       },
       "server_latency": {
-        "name": "Telegram response time"
+        "name": "{host} — Telegram latency"
       },
       "server_quality": {
-        "name": "VPS quality"
+        "name": "{host} — connection quality"
       }
     },
     "button": {
