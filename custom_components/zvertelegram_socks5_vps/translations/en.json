@@ -119,6 +119,48 @@
           },
           "recent_switches": {
             "name": "Recent VPS switches"
+          },
+          "telegram_available": {
+            "name": "Telegram API available"
+          },
+          "telegram_state": {
+            "name": "Telegram API state"
+          },
+          "selected_server": {
+            "name": "Selected VPS"
+          },
+          "selection_mode": {
+            "name": "VPS selection mode"
+          },
+          "switch_state": {
+            "name": "VPS switching state"
+          },
+          "switch_target": {
+            "name": "VPS switch target"
+          },
+          "switch_detail": {
+            "name": "VPS switch details"
+          },
+          "diagnostics_state": {
+            "name": "Diagnostics state"
+          },
+          "diagnostics_summary": {
+            "name": "Diagnostics summary"
+          },
+          "diagnostics_completed": {
+            "name": "VPS checked"
+          },
+          "diagnostics_total": {
+            "name": "Total VPS"
+          },
+          "journal_last_event": {
+            "name": "Latest event"
+          },
+          "journal_event_count": {
+            "name": "Event log count"
+          },
+          "open_incident_count": {
+            "name": "Open incidents"
           }
         },
         "state": {
@@ -225,6 +267,24 @@
           },
           "start_retry_in_seconds": {
             "name": "Seconds until next automatic retry"
+          },
+          "telegram_latency_ms": {
+            "name": "Telegram latency (ms)"
+          },
+          "quality_score": {
+            "name": "Quality score (%)"
+          },
+          "median_latency_ms": {
+            "name": "Median latency (ms)"
+          },
+          "latency_jitter_ms": {
+            "name": "Latency jitter (ms)"
+          },
+          "sample_count": {
+            "name": "Sample count"
+          },
+          "success_ratio": {
+            "name": "Success ratio"
           }
         },
         "state": {
