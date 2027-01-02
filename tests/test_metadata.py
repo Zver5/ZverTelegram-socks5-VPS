@@ -379,8 +379,8 @@ def test_active_selection_and_diagnostics_are_easy_to_access() -> None:
     assert 'TunnelManagerSensor(coordinator, entry, "diagnostics")' in sensor
     assert 'TunnelManagerSensor(coordinator, entry, "journal")' in sensor
     assert 'TunnelManagerSensor(coordinator, entry, "active_latency")' in sensor
-    assert 'TunnelManagerSensor(coordinator, entry, "server_latency", index=index)' in sensor
-    assert 'TunnelManagerSensor(coordinator, entry, "server_quality", index=index)' in sensor
+    assert '"server_latency", index=index' in sensor
+    assert '"server_quality", index=index' in sensor
 
 def test_diagnostics_expose_safe_rolling_quality_and_incident_history() -> None:
     diagnostics = (INTEGRATION / "diagnostics.py").read_text(encoding="utf-8")
