@@ -36,7 +36,7 @@ async def async_setup_entry(
     obsolete_unique_ids = {
         f"{entry.entry_id}_{sensor_type}" for sensor_type in obsolete_types
     }
-    for index, host in enumerate(coordinator.servers):
+    for host in coordinator.servers:
         server_id = _server_unique_id(entry.entry_id, host)
         obsolete_unique_ids.update(
             {f"{server_id}_server_latency", f"{server_id}_server_quality"}
