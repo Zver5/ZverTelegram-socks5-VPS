@@ -84,6 +84,8 @@ See the [technical architecture guide](docs/architecture.md) for component respo
 
 No Telegram Bot Token is required. The integration checks the API with a regular HTTPS request.
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Installation
 
 ### Home Assistant 2026.11 and newer — Marketplace
@@ -117,6 +119,8 @@ Older Home Assistant releases use the previous HACS workflow:
 4. Find **ZverTelegram SOCKS5 VPS** and complete the form.
 
 No `configuration.yaml` changes are required.
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
