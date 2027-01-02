@@ -25,13 +25,13 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Create overall, active VPS, Telegram, and per-VPS sensors."""
+    """Create summary, diagnostics, journal, and per-VPS metric sensors."""
     coordinator: TunnelManagerCoordinator = hass.data[DOMAIN][entry.entry_id]
     _migrate_legacy_server_unique_ids(hass, entry, coordinator.servers)
     registry = entity_registry.async_get(hass)
     # Keep useful standalone sensors registered: they power history graphs,
     # automations, and dashboard cards. Only remove legacy entities that are
-    # intentionally represented by the main status sensor or selector. 
+    # intentionally represented by the main status sensor or selector.
     obsolete_types = {
         "active", "selected", "switch", "telegram", "error",
     }
