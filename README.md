@@ -84,6 +84,8 @@
 
 Telegram Bot Token не требуется: интеграция проверяет API обычным HTTPS-запросом.
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Установка
 
 ### Home Assistant 2026.11 и новее — Marketplace
@@ -117,6 +119,8 @@ Marketplace уже встроен в Home Assistant: отдельно устан
 4. Найди **ZverTelegram SOCKS5 VPS** и заполни форму.
 
 Изменять `configuration.yaml` не требуется.
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Настройка
 
