@@ -264,13 +264,9 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "telegram_state": (
                     "available" if data.get("telegram_available") else "unavailable"
                 ),
-                "selected_server": data.get("selected_server"),
                 "selection_mode": (
                     "manual" if data.get("selected_server") else "automatic"
                 ),
-                "switch_state": data.get("switch_state", "idle"),
-                "switch_target": data.get("switch_target"),
-                "switch_detail": data.get("switch_detail"),
                 "diagnostics_state": data.get("diagnostics", {}).get("state", "idle"),
                 "diagnostics_summary": data.get("diagnostics", {}).get("summary"),
                 "diagnostics_completed": data.get("diagnostics", {}).get("completed", 0),
