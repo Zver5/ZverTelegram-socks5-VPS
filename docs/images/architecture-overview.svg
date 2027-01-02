@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024" viewBox="0 0 1536 1024" role="img" aria-labelledby="title desc">
+<title id="title">ZverTelegram SOCKS5 VPS — архитектура и логика работы</title>
+<desc id="desc">Схема пути трафика через Home Assistant и SSH SOCKS5, проверки и безопасного переключения VPS, а также основных этапов работы интеграции.</desc>
+<defs>
+ <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#061b38"/><stop offset="1" stop-color="#020d20"/></linearGradient>
+ <linearGradient id="panel" x2="1" y2="1"><stop stop-color="#08284d"/><stop offset="1" stop-color="#06172f"/></linearGradient>
+ <linearGradient id="blue" x2="1" y2="1"><stop stop-color="#087de0"/><stop offset="1" stop-color="#0750b6"/></linearGradient>
+ <linearGradient id="green" x2="1" y2="1"><stop stop-color="#087b53"/><stop offset="1" stop-color="#064a42"/></linearGradient>
+ <linearGradient id="orange" x2="1" y2="1"><stop stop-color="#b66a0a"/><stop offset="1" stop-color="#5a3008"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <style>
+ .h{font:700 36px Arial,sans-serif;fill:#f4f8ff}.sub{font:22px Arial,sans-serif;fill:#a9c8e8}
+ .section{font:700 27px Arial,sans-serif;fill:white}.card{fill:url(#panel);stroke:#087de0;stroke-width:2}
+ .ct{font:700 21px Arial,sans-serif;fill:#f5f8ff}.sm{font:17px Arial,sans-serif;fill:#c5d9ef}
+ .blue{fill:#20b9ff}.green{fill:#34e89a}.orange{fill:#ffb52e}.line{fill:none;stroke:#21b9ff;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+ .okline{fill:none;stroke:#28df91;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+ </style>
+</defs>
+<rect width="1536" height="1024" rx="26" fill="url(#bg)"/>
+<path d="M0 126H1536" stroke="#087de0" stroke-width="3"/>
+<circle cx="80" cy="65" r="42" fill="#063a70" stroke="#18b7ff" stroke-width="3"/>
+<path d="M57 69l13-21 10 8 12-10 14 15-10 23-19 6-16-9z" fill="none" stroke="#36c8ff" stroke-width="4" stroke-linejoin="round"/>
+<text x="145" y="68" class="h" font-size="44">ZverTelegram <tspan fill="#21c6ff">SOCKS5 VPS</tspan></text>
+<text x="146" y="101" class="sub">Надёжный доступ к Telegram через SOCKS5 и автоматический контроль VPS</text>
+
+<!-- traffic -->
+<rect x="22" y="145" width="1492" height="278" rx="24" fill="url(#panel)" stroke="#087de0" stroke-width="3"/>
+<rect x="22" y="145" width="505" height="54" rx="20" fill="url(#blue)"/>
+<text x="48" y="181" class="section">➤  Путь пользовательского трафика</text>
+<g>
+ <rect x="58" y="224" width="198" height="139" rx="18" class="card"/>
+ <text x="157" y="273" text-anchor="middle" class="ct">Устройства</text><text x="157" y="305" text-anchor="middle" class="sm">Клиенты и приложения</text>
+ <path d="M269 293h62m-15-13 15 13-15 13" class="line"/>
+ <rect x="344" y="224" width="212" height="139" rx="18" class="card"/>
+ <text x="450" y="270" text-anchor="middle" class="ct">Home Assistant</text><text x="450" y="302" text-anchor="middle" class="sm">Локальный SOCKS5</text><text x="450" y="327" text-anchor="middle" class="sm">endpoint</text>
+ <path d="M570 293h62m-15-13 15 13-15 13" class="line"/>
+ <rect x="645" y="224" width="190" height="139" rx="18" fill="url(#green)" stroke="#20d88a" stroke-width="2"/>
+ <text x="740" y="270" text-anchor="middle" class="ct">SSH-туннель</text><text x="740" y="302" text-anchor="middle" class="sm">Зашифрованный</text><text x="740" y="327" text-anchor="middle" class="sm">канал HA ↔ VPS</text>
+ <path d="M849 293h62m-15-13 15 13-15 13" class="line"/>
+ <rect x="924" y="224" width="220" height="139" rx="18" fill="url(#green)" stroke="#20d88a" stroke-width="2"/>
+ <text x="1034" y="270" text-anchor="middle" class="ct">Активный VPS</text><text x="1034" y="302" text-anchor="middle" class="sm">Выход к Telegram</text><text x="1034" y="327" text-anchor="middle" class="sm">через интернет</text>
+ <path d="M1158 293h62m-15-13 15 13-15 13" class="line"/>
+ <rect x="1233" y="224" width="238" height="139" rx="18" class="card"/>
+ <text x="1352" y="270" text-anchor="middle" class="ct">Telegram API</text><text x="1352" y="302" text-anchor="middle" class="sm">HTTPS / TLS</text><text x="1352" y="327" text-anchor="middle" class="sm">api.telegram.org</text>
+ <rect x="280" y="380" width="980" height="30" rx="15" fill="#07533e" stroke="#29df92" stroke-width="2"/>
+ <text x="770" y="402" text-anchor="middle" class="sm" fill="#d8ffed">При смене VPS локальный SOCKS5 endpoint остаётся прежним</text>
+</g>
+
+<!-- failover -->
+<rect x="22" y="443" width="1492" height="302" rx="24" fill="url(#panel)" stroke="#087de0" stroke-width="3"/>
+<rect x="22" y="443" width="440" height="54" rx="20" fill="url(#blue)"/>
+<text x="48" y="479" class="section">⌁  Проверка и переключение</text>
+<rect x="48" y="526" width="240" height="78" rx="15" class="card"/>
+<text x="168" y="558" text-anchor="middle" class="ct">Основной VPS</text><text x="168" y="583" text-anchor="middle" class="sm">Постоянная проверка</text>
+<rect x="48" y="624" width="240" height="78" rx="15" class="card"/>
+<text x="168" y="656" text-anchor="middle" class="ct">Резервные VPS</text><text x="168" y="681" text-anchor="middle" class="sm">Временные проверки</text>
+<path d="M300 565h50v42h32" class="line"/><path d="M300 663h50v-38h32" class="line"/>
+<path d="M408 548l84 79-84 79-84-79z" fill="url(#orange)" stroke="#ffb52e" stroke-width="3" filter="url(#glow)"/>
+<text x="408" y="614" text-anchor="middle" class="ct">Два</text><text x="408" y="640" text-anchor="middle" class="ct">сбоя</text><text x="408" y="666" text-anchor="middle" class="sm">подряд?</text>
+<path d="M495 627h34v-34h35" class="okline"/><text x="510" y="579" class="sm" fill="#34e89a">Нет</text>
+<path d="M492 627h38v54h36" class="okline"/><text x="510" y="711" class="sm" fill="#34e89a">Да</text>
+<g>
+ <rect x="574" y="552" width="156" height="151" rx="16" class="card"/><text x="652" y="600" text-anchor="middle" class="ct">Выбор</text><text x="652" y="628" text-anchor="middle" class="ct">лучшего</text><text x="652" y="656" text-anchor="middle" class="sm">доступного VPS</text>
+ <path d="M736 627h24" class="line"/>
+ <rect x="766" y="552" width="170" height="151" rx="16" class="card"/><text x="851" y="600" text-anchor="middle" class="ct">Проверка</text><text x="851" y="628" text-anchor="middle" class="ct">безопасности</text><text x="851" y="656" text-anchor="middle" class="sm">SSH key / процесс</text>
+ <path d="M942 627h24" class="line"/>
+ <rect x="972" y="552" width="176" height="151" rx="16" class="card"/><text x="1060" y="594" text-anchor="middle" class="ct">Остановка</text><text x="1060" y="622" text-anchor="middle" class="ct">старого</text><text x="1060" y="650" text-anchor="middle" class="sm">процесса безопасно</text>
+ <path d="M1154 627h24" class="line"/>
+ <rect x="1184" y="552" width="132" height="151" rx="16" class="card"/><text x="1250" y="606" text-anchor="middle" class="ct">Запуск</text><text x="1250" y="634" text-anchor="middle" class="ct">нового</text><text x="1250" y="662" text-anchor="middle" class="sm">туннеля</text>
+ <path d="M1322 627h20" class="line"/>
+ <rect x="1348" y="552" width="142" height="151" rx="16" fill="url(#green)" stroke="#22dc8c" stroke-width="2"/><text x="1419" y="610" text-anchor="middle" class="ct">Проверка</text><text x="1419" y="638" text-anchor="middle" class="ct">связи</text><text x="1419" y="666" text-anchor="middle" class="sm">восстановлена</text>
+</g>
+
+<!-- how it works -->
+<rect x="22" y="765" width="1492" height="235" rx="24" fill="url(#panel)" stroke="#087de0" stroke-width="3"/>
+<rect x="22" y="765" width="340" height="54" rx="20" fill="url(#blue)"/>
+<text x="48" y="801" class="section">◉  Как это работает</text>
+<g>
+ <rect x="48" y="846" width="310" height="119" rx="17" class="card"/>
+ <text x="203" y="888" text-anchor="middle" class="ct">1. Настройка</text><text x="203" y="919" text-anchor="middle" class="sm">VPS · SSH-ключи · приоритеты</text>
+ <path d="M365 906h28m-10-10 10 10-10 10" class="line"/>
+ <rect x="402" y="846" width="310" height="119" rx="17" class="card"/>
+ <text x="557" y="888" text-anchor="middle" class="ct">2. Мониторинг</text><text x="557" y="919" text-anchor="middle" class="sm">SSH · SOCKS5 · Telegram API</text>
+ <path d="M719 906h28m-10-10 10 10-10 10" class="line"/>
+ <rect x="756" y="846" width="310" height="119" rx="17" class="card"/>
+ <text x="911" y="888" text-anchor="middle" class="ct">3. Защита</text><text x="911" y="919" text-anchor="middle" class="sm">Контроль процессов и host keys</text>
+ <path d="M1073 906h28m-10-10 10 10-10 10" class="line"/>
+ <rect x="1110" y="846" width="380" height="119" rx="17" fill="url(#green)" stroke="#22dc8c" stroke-width="2"/>
+ <text x="1300" y="888" text-anchor="middle" class="ct">4. Восстановление</text><text x="1300" y="919" text-anchor="middle" class="sm">Failover · failback · recovery</text>
+</g>
+</svg>
