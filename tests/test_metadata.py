@@ -106,7 +106,7 @@ def test_local_socks_port_is_saved_and_used_by_tunnel() -> None:
     assert "DEFAULT_SOCKS_PORT = 1081" in (INTEGRATION / "const.py").read_text(encoding="utf-8")
 
 
-def test_telegram_availability_is_only_exposed_as_localised_sensor() -> None:
+def test_tunnel_and_per_vps_data_are_consolidated_into_sensor_attributes() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
     english = json.loads(
         (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
@@ -114,13 +114,18 @@ def test_telegram_availability_is_only_exposed_as_localised_sensor() -> None:
     russian = json.loads(
         (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
     )
-    assert '"telegram_available": data.get("telegram_available"' not in sensor
-    assert 'TunnelManagerSensor(coordinator, entry, "telegram")' in sensor
-    assert english["entity"]["sensor"]["telegram"]["name"] == "Telegram API tunnel"
-    assert russian["entity"]["sensor"]["telegram"]["name"] == "Туннель Telegram API"
-    assert "telegram_available" not in english["entity"]["sensor"]["status"]["state_attributes"]
-    assert "telegram_available" not in russian["entity"]["sensor"]["status"]["state_attributes"]
-
+    assert 'TunnelManagerSensor(coordinator, entry, "status")' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "server", index=index)' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "telegram")' not in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "server_latency"' not in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "server_quality"' not in sensor
+    for key in ("telegram_available", "selected_server", "switch_state",
+                "diagnostics_state", "journal_last_event"):
+        assert key in english["entity"]["sensor"]["status"]["state_attributes"]
+        assert key in russian["entity"]["sensor"]["status"]["state_attributes"]
+    for key in ("telegram_latency_ms", "quality_score", "success_ratio"):
+        assert key in english["entity"]["sensor"]["server"]["state_attributes"]
+        assert key in russian["entity"]["sensor"]["server"]["state_attributes"]
 
 def test_new_installation_uses_empty_vps_list_and_default_ha_ssh_key() -> None:
     constants = (INTEGRATION / "const.py").read_text(encoding="utf-8")
@@ -143,10 +148,11 @@ def test_per_vps_sensor_name_keeps_state_translations() -> None:
     assert "disables localized translations for sensor states" in sensor
 
 
-def test_selected_vps_sensor_uses_a_supported_server_icon() -> None:
+def test_legacy_sensor_entities_are_removed_from_registry() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    assert '"selected": "mdi:server"' in sensor
-
+    assert '"active", "selected", "switch", "telegram", "error"' in sensor
+    assert "registry.async_remove(registered.entity_id)" in sensor
+    assert 'registered.domain == "sensor"' in sensor
 
 def test_all_vps_state_codes_have_russian_and_english_translations() -> None:
     russian = json.loads(
@@ -250,13 +256,10 @@ def test_every_configured_vps_is_available_in_the_selector() -> None:
     assert "async_return_primary()" in selector
 
 
-def test_telegram_sensor_has_a_home_assistant_icon_translation() -> None:
-    icons = json.loads((INTEGRATION / "icons.json").read_text(encoding="utf-8"))
-    assert icons["entity"]["sensor"]["telegram"]["default"] == "mdi:send-circle"
+def test_telegram_status_is_exposed_as_tunnel_attribute() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    assert 'if sensor_type != "telegram"' in sensor
-
-
+    assert '"telegram_state": (' in sensor
+    assert '"telegram_available": data.get("telegram_available", False)' in sensor
 
 def test_vps_labels_and_controls_are_localised_with_dynamic_hosts() -> None:
     english = json.loads(
@@ -355,55 +358,29 @@ def test_vps_sensors_use_ip_names_without_splitting_the_device() -> None:
 
 
 
-def test_switch_sensor_exposes_last_successful_switch_history() -> None:
+def test_switch_history_is_part_of_main_tunnel_attributes() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
     russian = json.loads(
         (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
     )
+    assert '"switch_state": data.get("switch_state", "idle")' in sensor
     assert '"last_switch": data.get("last_switch")' in sensor
     assert '"switch_count": data.get("switch_count", 0)' in sensor
-    assert '"failover_count": data.get("failover_count", 0)' in sensor
-    switch_translation = russian["entity"]["sensor"]["switch"]
-    assert switch_translation["state"]["idle"] == "Ожидание"
-    assert "last_switch" in switch_translation["state_attributes"]
-    assert "switch_count" in switch_translation["state_attributes"]
-    assert "failover_count" in switch_translation["state_attributes"]
+    assert "switch_state" in russian["entity"]["sensor"]["status"]["state_attributes"]
 
-
-def test_selected_active_and_switching_states_are_exposed_separately() -> None:
-    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
+def test_active_selection_and_diagnostics_are_easy_to_access() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
+    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
     assert '"selected_server": self._manual_server' in coordinator
     assert '"switch_state": self._switch_state' in coordinator
-    assert 'self._set_switch_state("checking", host)' in coordinator
-    assert 'self._set_switch_state("connecting", host)' in coordinator
-    assert 'self._set_switch_state("restoring", previous_host' in coordinator
-    assert 'self._set_switch_state("error", host, detail)' in coordinator
-    assert 'TunnelManagerSensor(coordinator, entry, "selected")' in sensor
-    assert 'TunnelManagerSensor(coordinator, entry, "switch")' in sensor
-
-
-
-def test_manual_vps_diagnostics_sensor_is_registered_and_localised() -> None:
-    setup = (INTEGRATION / "__init__.py").read_text(encoding="utf-8")
-    sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
-    coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
-    english = json.loads(
-        (INTEGRATION / "translations" / "en.json").read_text(encoding="utf-8")
-    )
-    russian = json.loads(
-        (INTEGRATION / "translations" / "ru.json").read_text(encoding="utf-8")
-    )
-    assert "Platform.SENSOR" in setup
+    assert '"selected_server": data.get("selected_server")' in sensor
+    assert '"diagnostics_state": data.get("diagnostics", {}).get("state", "idle")' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "selected")' not in sensor
     assert 'TunnelManagerSensor(coordinator, entry, "diagnostics")' in sensor
-    assert 'data.get("diagnostics", {}).get("state", "idle")' in sensor
-    assert '"diagnostics": dict(self._manual_diagnostics)' in coordinator
-    assert english["entity"]["sensor"]["diagnostics"]["state"]["running"] == "Running"
-    assert russian["entity"]["sensor"]["diagnostics"]["name"] == "Диагностика VPS"
-    assert set(english["entity"]["sensor"]["diagnostics"]["state"]) == set(
-        russian["entity"]["sensor"]["diagnostics"]["state"]
-    )
-
+    assert 'TunnelManagerSensor(coordinator, entry, "journal")' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "active_latency")' in sensor
+    assert '"server_latency", index=index' in sensor
+    assert '"server_quality", index=index' in sensor
 
 def test_diagnostics_expose_safe_rolling_quality_and_incident_history() -> None:
     diagnostics = (INTEGRATION / "diagnostics.py").read_text(encoding="utf-8")

@@ -7,11 +7,11 @@
 
 It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTTPS — distinguishing SSH server reachability from actual Telegram API connectivity through that VPS.
 
-**Version:** 0.7.0 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+**Version:** 0.7.1 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
 
 | Property | Value |
 |---|---|
-| Version | `0.7.0` |
+| Version | `0.7.1` |
 | Home Assistant domain | `zvertelegram_socks5_vps` |
 | Default local endpoint | `127.0.0.1:1081` |
 | Transport | SSH dynamic forwarding / SOCKS5 / TCP |
@@ -29,6 +29,8 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [VPS failover](#vps-failover)
+- [VPS maintenance mode](#vps-maintenance-mode)
+- [Event journal](#event-journal)
 - [Entities and controls](#entities-and-controls)
 - [SSH security](#ssh-security)
 - [Notifications and automations](#notifications-and-automations)
@@ -39,8 +41,8 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 ## Features
 
 - Primary and backup VPS servers in priority order.
+- Per-VPS maintenance mode with a safe move to a verified backup before the active server is taken out of service.
 - End-to-end SSH → SOCKS5 → TLS/HTTPS → Telegram API checks.
-- Rolling per-VPS telemetry: the latest 20 probes, success ratio, median Telegram response time, latency stability, and a quality score.
 - Hybrid backup selection: the primary remains active while healthy; backups are ranked by recent quality when failover is needed.
 - Automatic failover after two consecutive failed checks.
 - Persistent history of the latest 20 successful VPS switches and failover counters, retained across Home Assistant restarts.
@@ -50,27 +52,21 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 - Manual VPS selection or Auto mode. **The manual preference is persisted across Home Assistant restarts.**
 - Safe management of integration-owned SSH processes and recovery after an unexpected HA shutdown.
 - Verification that the SOCKS5 TCP LISTEN socket belongs to the exact SSH process.
-- Diagnostic sensors, actionable error details, and a separate all-VPS check.
-- Numeric response-time and quality sensors for the active VPS and every configured backup, with Home Assistant Recorder statistics.
+- Standalone Home Assistant sensors: overall tunnel status, active-VPS Telegram latency, VPS diagnostics, event journal, and per-VPS availability, Telegram latency, and connection quality. Detailed telemetry remains available in attributes.
 - Stable per-VPS sensor unique IDs: changing server order does not create replacement entities or discard their history.
+- Structured event journal with up to 500 records, Home Assistant Activity entries, and persistent incident tracking.
 - Dedicated SSH `known_hosts`, explicit confirmation of changed host keys, and a backup before replacement.
 - Notifications for sustained Telegram API outages, recovery, and VPS switches.
 
 ## Architecture and operation
 
-### User traffic
+![SOCKS5 tunnel architecture and VPS failover](docs/images/scokcs5.png)
 
-![User traffic path through the SSH SOCKS5 tunnel](docs/images/traffic-path.svg)
+A client connects to Home Assistant's persistent local SOCKS5 endpoint. SSH carries the TCP connection through the active VPS to Telegram API: SSH encrypts the Home Assistant ↔ VPS segment, while HTTPS/TLS protects the connection to Telegram. Use `socks5h://` where supported to resolve the destination hostname remotely.
 
-A client connects to the local SOCKS5 endpoint. The Home Assistant SSH client forwards the connection to the active VPS, and the VPS opens the TCP connection to Telegram API. Use `socks5h://` where supported to resolve the destination hostname remotely.
+The integration checks the active VPS through the persistent SOCKS5 tunnel and checks backup servers through temporary probe tunnels. After two consecutive failures of the active route, it selects a verified backup and safely switches the persistent tunnel without changing the local SOCKS5 endpoint used by applications.
 
-### Health checks and failover
-
-![VPS health-check and failover flow](docs/images/failover-flow.svg)
-
-The active VPS is checked through the persistent SOCKS5 tunnel. Each backup VPS is checked through a temporary tunnel that is closed after the probe and never changes the endpoint used by applications.
-
-See the [technical architecture guide](docs/architecture.md) for component responsibilities, process lifecycle, failover/failback, SSH host-key handling, and current design limitations.
+See the [technical architecture guide](docs/architecture.md) for component responsibilities, SSH process lifecycle, failover/failback, and known limitations.
 
 ## Requirements
 
@@ -83,6 +79,8 @@ See the [technical architecture guide](docs/architecture.md) for component respo
 - `ssh-keyscan` and `ssh-keygen` are also required for changed-host-key confirmation.
 
 No Telegram Bot Token is required. The integration checks the API with a regular HTTPS request.
+
+<!-- ha-marketplace:exclude-start -->
 
 ## Installation
 
@@ -117,6 +115,8 @@ Older Home Assistant releases use the previous HACS workflow:
 4. Find **ZverTelegram SOCKS5 VPS** and complete the form.
 
 No `configuration.yaml` changes are required.
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
@@ -197,17 +197,15 @@ All integration entities are grouped under one Home Assistant device.
 
 | Entity | Purpose |
 |---|---|
-| Tunnel status | Overall state: connected, degraded, or disconnected |
-| Active VPS | Server carrying the persistent tunnel |
-| Selected VPS | Manual preference or automatic mode |
-| VPS switching | Checking, connecting, restoring, or error |
-| Telegram API tunnel | Result of the Telegram probe through the active tunnel |
-| Connection problem | Latest error, code, and suggested action |
-| One sensor per VPS | SSH, Telegram, state, priority, retry information, response time, success ratio, and quality score |
-| Telegram response time | Numeric duration of a successful HTTPS probe through the active SOCKS5 tunnel, in milliseconds |
-| VPS quality | Rolling quality score used to compare backup candidates |
+| **Tunnel status** | Connected/disconnected state, active VPS, Telegram API, selection mode, switches, and errors |
+| **Active VPS Telegram response time** | Current latency through the active VPS, in ms; suitable for history and charts |
+| **One availability sensor per VPS** | SSH/Telegram reachability and VPS state; detailed information remains in attributes |
+| **Telegram latency per VPS** | A standalone numeric value in ms for VPS comparison and charts |
+| **Connection quality per VPS** | A standalone quality score in percent |
+| **VPS diagnostics** | State and result of the latest all-server diagnostic run |
+| **Event journal** | Latest event, event count, and open incident count |
 
-The VPS switching sensor also exposes the last successful switch time, total successful switches, and automatic failover count. Additional attributes include consecutive failures, last-check time, and probe durations. Per-VPS sensor IDs do not depend on list position; legacy entries are migrated to stable IDs when Home Assistant retains the original server name.
+All entities are grouped under one device. Numeric latency and quality sensors use the measurement state class and are recorded as independent Recorder measurements. Detailed telemetry (median latency, jitter, success ratio, sample count, SSH errors) remains in each VPS sensor's attributes. VPS sensor IDs are based on normalized host identity, not list position, so existing IDs and history are retained across server reordering.
 
 **Buttons**
 - **Check all VPS without restarting the tunnel** runs separate temporary probes and leaves the active endpoint untouched. The button stores a `diagnostic_report` attribute with per-VPS priority, state, error code, SSH/Telegram reachability, and probe durations.

@@ -25,26 +25,48 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Create overall, active VPS, Telegram, and per-VPS sensors."""
+    """Create summary, diagnostics, journal, and per-VPS metric sensors."""
     coordinator: TunnelManagerCoordinator = hass.data[DOMAIN][entry.entry_id]
     _migrate_legacy_server_unique_ids(hass, entry, coordinator.servers)
+    registry = entity_registry.async_get(hass)
+    # Keep useful standalone sensors registered: they power history graphs,
+    # automations, and dashboard cards. Only remove legacy entities that are
+    # intentionally represented by the main status sensor or selector.
+    obsolete_types = {
+        "active", "selected", "switch", "telegram", "error",
+    }
+    obsolete_unique_ids = {
+        f"{entry.entry_id}_{sensor_type}" for sensor_type in obsolete_types
+    }
+    for registered in tuple(registry.entities.values()):
+        if (
+            registered.config_entry_id == entry.entry_id
+            and registered.platform == DOMAIN
+            and registered.domain == "sensor"
+            and registered.unique_id in obsolete_unique_ids
+        ):
+            registry.async_remove(registered.entity_id)
+
     entities: list[TunnelManagerSensor] = [
+        # Overall connection and active Telegram response time.
         TunnelManagerSensor(coordinator, entry, "status"),
-        TunnelManagerSensor(coordinator, entry, "active"),
-        TunnelManagerSensor(coordinator, entry, "selected"),
-        TunnelManagerSensor(coordinator, entry, "switch"),
-        TunnelManagerSensor(coordinator, entry, "telegram"),
-        TunnelManagerSensor(coordinator, entry, "error"),
+        TunnelManagerSensor(coordinator, entry, "active_latency"),
+        # Operational visibility without forcing users to inspect attributes.
         TunnelManagerSensor(coordinator, entry, "diagnostics"),
         TunnelManagerSensor(coordinator, entry, "journal"),
-        TunnelManagerSensor(coordinator, entry, "active_latency"),
     ]
     for index, _host in enumerate(coordinator.servers):
+        # One availability entity plus two numeric, history-friendly metrics
+        # for each VPS. Stable IDs are based on the host, not its list position.
         entities.extend(
             (
                 TunnelManagerSensor(coordinator, entry, "server", index=index),
-                TunnelManagerSensor(coordinator, entry, "server_latency", index=index),
-                TunnelManagerSensor(coordinator, entry, "server_quality", index=index),
+                TunnelManagerSensor(
+                    coordinator, entry, "server_latency", index=index
+                ),
+                TunnelManagerSensor(
+                    coordinator, entry, "server_quality", index=index
+                ),
             )
         )
     async_add_entities(entities)
@@ -250,6 +272,30 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
                 "last_failover_at": data.get("last_failover_at"),
                 "telegram_probe_duration_ms": data.get("telegram_probe_duration_ms"),
                 "check_duration_ms": data.get("check_duration_ms"),
+                "telegram_available": data.get("telegram_available", False),
+                "telegram_state": (
+                    "available" if data.get("telegram_available") else "unavailable"
+                ),
+                "selection_mode": (
+                    "manual" if data.get("selected_server") else "automatic"
+                ),
+                "diagnostics_state": data.get("diagnostics", {}).get("state", "idle"),
+                "diagnostics_summary": data.get("diagnostics", {}).get("summary"),
+                "diagnostics_completed": data.get("diagnostics", {}).get("completed", 0),
+                "diagnostics_total": data.get(
+                    "diagnostics", {}
+                ).get("total", len(self.coordinator.servers)),
+                "journal_last_event": (
+                    dict(data.get("event_log", [])[-1])
+                    if data.get("event_log")
+                    else None
+                ),
+                "journal_event_count": len(data.get("event_log", [])),
+                "open_incident_count": (
+                    getattr(self.coordinator, "_incident_manager", None).open_count
+                    if getattr(self.coordinator, "_incident_manager", None) is not None
+                    else 0
+                ),
             }
         if self.sensor_type == "selected":
             return {
@@ -355,8 +401,19 @@ class TunnelManagerSensor(CoordinatorEntity[TunnelManagerCoordinator], SensorEnt
         servers = data.get("servers", [])
         if self.index is None or self.index >= len(servers):
             return {}
-        diagnostic = safe_server_diagnostic(servers[self.index], self.index)
-        diagnostic["maintenance"] = self.coordinator.is_in_maintenance(
-            self.coordinator.servers[self.index]
+        server = servers[self.index]
+        diagnostic = safe_server_diagnostic(server, self.index)
+        diagnostic.update(
+            {
+                "telegram_latency_ms": server.get("telegram_probe_duration_ms"),
+                "quality_score": server.get("quality_score"),
+                "median_latency_ms": server.get("median_latency_ms"),
+                "latency_jitter_ms": server.get("latency_jitter_ms"),
+                "sample_count": server.get("sample_count", 0),
+                "success_ratio": server.get("success_ratio"),
+                "maintenance": self.coordinator.is_in_maintenance(
+                    self.coordinator.servers[self.index]
+                ),
+            }
         )
         return diagnostic

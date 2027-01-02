@@ -1,6 +1,9 @@
 # Архитектура ZverTelegram SOCKS5 VPS
 
-> Описывает архитектуру ветки развития поверх базовой версии 0.6.5. Это описание текущей реализации в feature-ветке; оно не означает, что изменения уже выпущены в `main`.
+> Документ описывает архитектуру и фактическое поведение интеграции. Сведения о выпущенной версии и изменениях между релизами приведены в [истории изменений](../CHANGELOG.md).
+
+![Общая архитектура SOCKS5-туннеля и переключения VPS](images/scokcs5.png)
+
 
 ## 1. Назначение и границы
 
@@ -9,8 +12,6 @@
 Интеграция не является Telegram-клиентом и не проверяет авторизацию бота. Она проверяет сетевую достижимость Telegram API через выбранный VPS.
 
 ## 2. Сетевой путь
-
-![Путь пользовательского трафика](images/traffic-path.svg)
 
 1. Клиент на хосте Home Assistant подключается к `127.0.0.1:1081` (значения endpoint настраиваются).
 2. Локальный процесс OpenSSH, запущенный интеграцией, принимает SOCKS5 и переносит TCP-соединение внутри SSH.
@@ -23,7 +24,7 @@ SSH шифрует участок Home Assistant ↔ VPS. HTTPS/TLS защища
 
 ## 3. Контур мониторинга и переключения
 
-![Проверка и переключение VPS](images/failover-flow.svg)
+![Алгоритм проверки и безопасного переключения VPS](images/failover-flow.svg)
 
 ### 3.1 Проверка активного VPS
 
@@ -60,7 +61,7 @@ SSH шифрует участок Home Assistant ↔ VPS. HTTPS/TLS защища
 | `host_keys.py` | Сканирование SSH host keys, fingerprint и безопасная атомарная замена dedicated known_hosts |
 | `probe.py` | SOCKS5 handshake и HTTPS probe; сетевой probe запускается через executor Home Assistant |
 | `hosts.py` | Единая нормализация DNS, IDNA, IPv4 и IPv6 для entity IDs и SSH aliases |
-| `sensor.py` | Состояние туннеля, активный/выбранный VPS, ошибки и per-VPS telemetry |
+| `sensor.py` | Общий статус, задержка активного VPS, диагностика, журнал и три сенсора на каждый VPS (доступность, задержка Telegram, качество) |
 | `button.py` | Ручная диагностика, перезапуск, подтверждение изменившегося host key |
 | `select.py` | Ручной выбор VPS или автоматический режим |
 | `diagnostics.py` | Redacted support report |
@@ -87,16 +88,19 @@ SSH шифрует участок Home Assistant ↔ VPS. HTTPS/TLS защища
 
 ## 5. Сущности Home Assistant
 
-Интеграция создаёт один device с:
-- общими сенсорами состояния, активного VPS, выбранного режима, переключения, Telegram probe и последней ошибки;
-- отдельным сенсором для каждого настроенного VPS;
-- кнопками запуска диагностики и перезапуска туннеля;
-- временной кнопкой подтверждения host key при наличии pending update;
+Интеграция создаёт один device с отдельными сущностями:
+- агрегированный сенсор состояния туннеля: подключение, активный/выбранный VPS, Telegram API, переключение и ошибки;
+- числовой сенсор задержки Telegram через активный VPS;
+- отдельный сенсор диагностики VPS с состоянием и результатом последней проверки;
+- отдельный сенсор журнала событий с последним событием и счётчиками;
+- для каждого VPS — сенсор доступности, числовой сенсор задержки Telegram и сенсор качества соединения;
+- кнопки запуска диагностики и перезапуска туннеля;
+- временная кнопка подтверждения host key при наличии pending update;
 - select для режима Auto или конкретного VPS.
 
-Per-VPS sensor unique ID и кнопки подтверждения host key строятся из нормализованного hostname, а не позиции в списке. Старые index-based confirmation button IDs удаляются при загрузке платформы; активные кнопки создаются заново только для host keys, ожидающих подтверждения. Это исключает привязку подтверждения к другому VPS после перестановки списка.
+Per-VPS sensor unique ID строятся из нормализованного hostname, а не позиции в списке. Миграция переносит прежние index-based unique ID на стабильные host-based ID; отдельные latency/quality сущности и сенсоры диагностики/журнала сохраняют свои unique ID в реестре Home Assistant. Это позволяет сохранить историю Recorder и не создавать дубликаты после перестановки VPS.
 
-Для каждого VPS хранятся последние 20 результатов Telegram probe в отдельном bounded Store. На их основе рассчитываются sample count, success ratio, медианное время успешного Telegram response и jitter. При наличии минимум трёх samples рассчитывается quality score. Числовые сенсоры активного и каждого VPS публикуют только успешное время ответа Telegram в миллисекундах; неудачный timeout не отображается как latency. Home Assistant Recorder получает обычные numeric measurement sensors и строит статистику самостоятельно.
+Для каждого VPS хранятся последние 20 результатов Telegram probe в отдельном bounded Store. На их основе рассчитываются sample count, success ratio, медианное время успешного Telegram response и jitter. При наличии минимум трёх samples рассчитывается quality score. Эти показатели остаются в атрибутах VPS-сенсора, а latency и quality дополнительно публикуются отдельными числовыми сущностями с measurement state class — Home Assistant Recorder может строить независимые графики и статистику.
 
 ## 6. Журнал и события Home Assistant
 
@@ -131,7 +135,7 @@ python -m compileall -q custom_components
 
 GitHub Actions выполняет Python-матрицу, установку зависимостей с `pip --require-hashes`, Ruff, compileall, unit tests для event/incident lifecycle, rolling telemetry и selection policy, реальный OpenSSH dynamic-forwarding test и Hassfest. Перед релизом также обязательны clean install и upgrade с 0.6.5 в отдельной тестовой Home Assistant среде, включая проверку миграции старого журнала и сохранения открытых инцидентов.
 
-## 9. Установка и публикация
+## 10. Установка и публикация
 
 Для Home Assistant 2026.11 и новее интеграции устанавливаются через встроенный **Marketplace** (`Settings → Marketplace`). Если репозиторий ещё не включён в общий каталог, администратор добавляет его через **Add from link**. Для этого Marketplace требует подключение GitHub и публичный репозиторий с корневым `hacs.json` и README.
 
@@ -142,7 +146,7 @@ GitHub Actions выполняет Python-матрицу, установку за
 - [Добавление пользовательского репозитория](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
 - [Публикация пользовательской интеграции](https://developers.home-assistant.io/docs/creating_integration_index/)
 
-## 10. Ссылки на проект
+## 11. Ссылки на проект
 
 - [README (RU)](../README.md)
 - [README (EN)](../README_EN.md)
