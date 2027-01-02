@@ -50,8 +50,8 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 - Manual VPS selection or Auto mode. **The manual preference is persisted across Home Assistant restarts.**
 - Safe management of integration-owned SSH processes and recovery after an unexpected HA shutdown.
 - Verification that the SOCKS5 TCP LISTEN socket belongs to the exact SSH process.
-- Diagnostic sensors, actionable error details, and a separate all-VPS check.
-- Numeric response-time and quality sensors for the active VPS and every configured backup, with Home Assistant Recorder statistics.
+- Compact sensor model: one overall tunnel sensor and one sensor per VPS, with detailed telemetry exposed as attributes. The all-VPS diagnostic remains a separate button.
+- Rolling per-VPS telemetry: the latest 20 probes, success ratio, median Telegram response time, latency stability, and quality score, exposed as attributes on each VPS sensor.
 - Stable per-VPS sensor unique IDs: changing server order does not create replacement entities or discard their history.
 - Dedicated SSH `known_hosts`, explicit confirmation of changed host keys, and a backup before replacement.
 - Notifications for sustained Telegram API outages, recovery, and VPS switches.
@@ -197,17 +197,10 @@ All integration entities are grouped under one Home Assistant device.
 
 | Entity | Purpose |
 |---|---|
-| Tunnel status | Overall state: connected, degraded, or disconnected |
-| Active VPS | Server carrying the persistent tunnel |
-| Selected VPS | Manual preference or automatic mode |
-| VPS switching | Checking, connecting, restoring, or error |
-| Telegram API tunnel | Result of the Telegram probe through the active tunnel |
-| Connection problem | Latest error, code, and suggested action |
-| One sensor per VPS | SSH, Telegram, state, priority, retry information, response time, success ratio, and quality score |
-| Telegram response time | Numeric duration of a successful HTTPS probe through the active SOCKS5 tunnel, in milliseconds |
-| VPS quality | Rolling quality score used to compare backup candidates |
+| Tunnel status | Overall state and attributes for active VPS, selection mode, Telegram API, switching, diagnostics, errors, and latest event |
+| One sensor per VPS | SSH/Telegram availability, state, priority, retries, latency, success ratio, quality score, and recent probe statistics in attributes |
 
-The VPS switching sensor also exposes the last successful switch time, total successful switches, and automatic failover count. Additional attributes include consecutive failures, last-check time, and probe durations. Per-VPS sensor IDs do not depend on list position; legacy entries are migrated to stable IDs when Home Assistant retains the original server name.
+The main tunnel sensor exposes overall state and diagnostics as attributes. Each VPS sensor exposes its own latency, quality score, success ratio, median latency, jitter, and sample count. Per-VPS sensor IDs do not depend on list position; legacy IDs are migrated to stable IDs when Home Assistant retains the original server name. Separate numeric sensor entities are no longer created, so these metrics are not recorded as independent Recorder statistics.
 
 **Buttons**
 - **Check all VPS without restarting the tunnel** runs separate temporary probes and leaves the active endpoint untouched. The button stores a `diagnostic_report` attribute with per-VPS priority, state, error code, SSH/Telegram reachability, and probe durations.
