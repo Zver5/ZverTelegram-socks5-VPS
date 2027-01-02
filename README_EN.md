@@ -7,11 +7,11 @@
 
 It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTTPS — distinguishing SSH server reachability from actual Telegram API connectivity through that VPS.
 
-**Version:** 0.7.0 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
+**Version:** 0.7.1 · **Domain:** `zvertelegram_socks5_vps` · [Changelog](CHANGELOG.md)
 
 | Property | Value |
 |---|---|
-| Version | `0.7.0` |
+| Version | `0.7.1` |
 | Home Assistant domain | `zvertelegram_socks5_vps` |
 | Default local endpoint | `127.0.0.1:1081` |
 | Transport | SSH dynamic forwarding / SOCKS5 / TCP |
@@ -52,7 +52,7 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 - Manual VPS selection or Auto mode. **The manual preference is persisted across Home Assistant restarts.**
 - Safe management of integration-owned SSH processes and recovery after an unexpected HA shutdown.
 - Verification that the SOCKS5 TCP LISTEN socket belongs to the exact SSH process.
-- Compact sensor model: one overall tunnel sensor and one sensor per VPS, with detailed telemetry exposed as attributes. The all-VPS diagnostic remains a separate button.
+- Standalone Home Assistant sensors: overall tunnel status, active-VPS Telegram latency, VPS diagnostics, event journal, and per-VPS availability, Telegram latency, and connection quality. Detailed telemetry remains available in attributes.
 - Stable per-VPS sensor unique IDs: changing server order does not create replacement entities or discard their history.
 - Structured event journal with up to 500 records, Home Assistant Activity entries, and persistent incident tracking.
 - Dedicated SSH `known_hosts`, explicit confirmation of changed host keys, and a backup before replacement.
@@ -198,7 +198,7 @@ All integration entities are grouped under one Home Assistant device.
 | Entity | Purpose |
 |---|---|
 | **Tunnel status** | Connected/disconnected state, active VPS, Telegram API, selection mode, switches, and errors |
-| **Telegram response time** | Current latency through the active VPS, in ms; suitable for history and charts |
+| **Active VPS Telegram response time** | Current latency through the active VPS, in ms; suitable for history and charts |
 | **One availability sensor per VPS** | SSH/Telegram reachability and VPS state; detailed information remains in attributes |
 | **Telegram latency per VPS** | A standalone numeric value in ms for VPS comparison and charts |
 | **Connection quality per VPS** | A standalone quality score in percent |
