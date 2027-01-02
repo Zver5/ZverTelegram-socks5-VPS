@@ -66,8 +66,6 @@ A client connects to Home Assistant's persistent local SOCKS5 endpoint. SSH carr
 
 ### Health checks and failover
 
-![VPS health checks and safe failover flow](docs/images/failover-flow.svg)
-
 The active VPS is checked through the persistent SOCKS5 tunnel. Each backup VPS is checked through a temporary tunnel that is closed after the probe and never changes the endpoint used by applications. After two consecutive failures of the active route, the integration selects a verified backup and switches the persistent tunnel only after safely stopping the previous SSH process.
 
 See the [technical architecture guide](docs/architecture.md) for component responsibilities, SSH process lifecycle, failover/failback, and known limitations.
