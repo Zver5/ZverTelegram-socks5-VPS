@@ -64,9 +64,7 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 
 A client connects to Home Assistant's persistent local SOCKS5 endpoint. SSH carries the TCP connection through the active VPS to Telegram API: SSH encrypts the Home Assistant ↔ VPS segment, while HTTPS/TLS protects the connection to Telegram. Use `socks5h://` where supported to resolve the destination hostname remotely.
 
-### Health checks and failover
-
-The active VPS is checked through the persistent SOCKS5 tunnel. Each backup VPS is checked through a temporary tunnel that is closed after the probe and never changes the endpoint used by applications. After two consecutive failures of the active route, the integration selects a verified backup and switches the persistent tunnel only after safely stopping the previous SSH process.
+The integration checks the active VPS through the persistent SOCKS5 tunnel and checks backup servers through temporary probe tunnels. After two consecutive failures of the active route, it selects a verified backup and safely switches the persistent tunnel without changing the local SOCKS5 endpoint used by applications.
 
 See the [technical architecture guide](docs/architecture.md) for component responsibilities, SSH process lifecycle, failover/failback, and known limitations.
 
