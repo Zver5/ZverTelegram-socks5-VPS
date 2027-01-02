@@ -197,10 +197,15 @@ All integration entities are grouped under one Home Assistant device.
 
 | Entity | Purpose |
 |---|---|
-| Tunnel status | Overall state and attributes for active VPS, selection mode, Telegram API, switching, diagnostics, errors, and latest event |
-| One sensor per VPS | SSH/Telegram availability, state, priority, retries, latency, success ratio, quality score, and recent probe statistics in attributes |
+| **Tunnel status** | Connected/disconnected state, active VPS, Telegram API, selection mode, switches, and errors |
+| **Telegram response time** | Current latency through the active VPS, in ms; suitable for history and charts |
+| **One availability sensor per VPS** | SSH/Telegram reachability and VPS state; detailed information remains in attributes |
+| **Telegram latency per VPS** | A standalone numeric value in ms for VPS comparison and charts |
+| **Connection quality per VPS** | A standalone quality score in percent |
+| **VPS diagnostics** | State and result of the latest all-server diagnostic run |
+| **Event journal** | Latest event, event count, and open incident count |
 
-The main tunnel sensor exposes overall state and diagnostics as attributes. Each VPS sensor exposes its own latency, quality score, success ratio, median latency, jitter, and sample count. Per-VPS sensor IDs do not depend on list position; legacy IDs are migrated to stable IDs when Home Assistant retains the original server name. Separate numeric sensor entities are no longer created, so these metrics are not recorded as independent Recorder statistics.
+All entities are grouped under one device. Numeric latency and quality sensors use the measurement state class and are recorded as independent Recorder measurements. Detailed telemetry (median latency, jitter, success ratio, sample count, SSH errors) remains in each VPS sensor's attributes. VPS sensor IDs are based on normalized host identity, not list position, so existing IDs and history are retained across server reordering.
 
 **Buttons**
 - **Check all VPS without restarting the tunnel** runs separate temporary probes and leaves the active endpoint untouched. The button stores a `diagnostic_report` attribute with per-VPS priority, state, error code, SSH/Telegram reachability, and probe durations.
