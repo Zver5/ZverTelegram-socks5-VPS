@@ -1,6 +1,6 @@
 # Архитектура ZverTelegram SOCKS5 VPS
 
-> Описывает архитектуру ветки развития поверх базовой версии 0.6.5. Это описание текущей реализации в feature-ветке; оно не означает, что изменения уже выпущены в `main`.
+> Документ описывает архитектуру и фактическое поведение интеграции. Сведения о выпущенной версии и изменениях между релизами приведены в [истории изменений](../CHANGELOG.md).
 
 ![Общая архитектура SOCKS5-туннеля и переключения VPS](images/scokcs5.png)
 
@@ -23,6 +23,8 @@ SSH шифрует участок Home Assistant ↔ VPS. HTTPS/TLS защища
 Для удалённого DNS-разрешения клиенту следует использовать `socks5h://`, если он поддерживает эту схему. SOCKS5 dynamic forwarding передаёт TCP; UDP не поддерживается.
 
 ## 3. Контур мониторинга и переключения
+
+![Алгоритм проверки и безопасного переключения VPS](images/failover-flow.svg)
 
 ### 3.1 Проверка активного VPS
 
@@ -130,7 +132,7 @@ python -m compileall -q custom_components
 
 GitHub Actions выполняет Python-матрицу, установку зависимостей с `pip --require-hashes`, Ruff, compileall, unit tests для event/incident lifecycle, rolling telemetry и selection policy, реальный OpenSSH dynamic-forwarding test и Hassfest. Перед релизом также обязательны clean install и upgrade с 0.6.5 в отдельной тестовой Home Assistant среде, включая проверку миграции старого журнала и сохранения открытых инцидентов.
 
-## 9. Установка и публикация
+## 10. Установка и публикация
 
 Для Home Assistant 2026.11 и новее интеграции устанавливаются через встроенный **Marketplace** (`Settings → Marketplace`). Если репозиторий ещё не включён в общий каталог, администратор добавляет его через **Add from link**. Для этого Marketplace требует подключение GitHub и публичный репозиторий с корневым `hacs.json` и README.
 
@@ -141,7 +143,7 @@ GitHub Actions выполняет Python-матрицу, установку за
 - [Добавление пользовательского репозитория](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
 - [Публикация пользовательской интеграции](https://developers.home-assistant.io/docs/creating_integration_index/)
 
-## 10. Ссылки на проект
+## 11. Ссылки на проект
 
 - [README (RU)](../README.md)
 - [README (EN)](../README_EN.md)
