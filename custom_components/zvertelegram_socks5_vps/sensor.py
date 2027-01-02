@@ -29,18 +29,15 @@ async def async_setup_entry(
     coordinator: TunnelManagerCoordinator = hass.data[DOMAIN][entry.entry_id]
     _migrate_legacy_server_unique_ids(hass, entry, coordinator.servers)
     registry = entity_registry.async_get(hass)
+    # Keep useful standalone sensors registered: they power history graphs,
+    # automations, and dashboard cards. Only remove legacy entities that are
+    # intentionally represented by the main status sensor or selector. 
     obsolete_types = {
         "active", "selected", "switch", "telegram", "error",
-        "diagnostics", "journal", "active_latency",
     }
     obsolete_unique_ids = {
         f"{entry.entry_id}_{sensor_type}" for sensor_type in obsolete_types
     }
-    for host in coordinator.servers:
-        server_id = _server_unique_id(entry.entry_id, host)
-        obsolete_unique_ids.update(
-            {f"{server_id}_server_latency", f"{server_id}_server_quality"}
-        )
     for registered in tuple(registry.entities.values()):
         if (
             registered.config_entry_id == entry.entry_id
@@ -51,12 +48,27 @@ async def async_setup_entry(
             registry.async_remove(registered.entity_id)
 
     entities: list[TunnelManagerSensor] = [
+        # Overall connection and active Telegram response time.
         TunnelManagerSensor(coordinator, entry, "status"),
-        *[
-            TunnelManagerSensor(coordinator, entry, "server", index=index)
-            for index, _host in enumerate(coordinator.servers)
-        ],
+        TunnelManagerSensor(coordinator, entry, "active_latency"),
+        # Operational visibility without forcing users to inspect attributes.
+        TunnelManagerSensor(coordinator, entry, "diagnostics"),
+        TunnelManagerSensor(coordinator, entry, "journal"),
     ]
+    for index, _host in enumerate(coordinator.servers):
+        # One availability entity plus two numeric, history-friendly metrics
+        # for each VPS. Stable IDs are based on the host, not its list position.
+        entities.extend(
+            (
+                TunnelManagerSensor(coordinator, entry, "server", index=index),
+                TunnelManagerSensor(
+                    coordinator, entry, "server_latency", index=index
+                ),
+                TunnelManagerSensor(
+                    coordinator, entry, "server_quality", index=index
+                ),
+            )
+        )
     async_add_entities(entities)
 
 
