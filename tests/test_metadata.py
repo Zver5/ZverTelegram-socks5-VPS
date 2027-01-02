@@ -368,7 +368,7 @@ def test_switch_history_is_part_of_main_tunnel_attributes() -> None:
     assert '"switch_count": data.get("switch_count", 0)' in sensor
     assert "switch_state" in russian["entity"]["sensor"]["status"]["state_attributes"]
 
-def test_active_selection_and_diagnostics_are_main_tunnel_attributes() -> None:
+def test_active_selection_and_diagnostics_are_easy_to_access() -> None:
     sensor = (INTEGRATION / "sensor.py").read_text(encoding="utf-8")
     coordinator = (INTEGRATION / "coordinator.py").read_text(encoding="utf-8")
     assert '"selected_server": self._manual_server' in coordinator
@@ -376,7 +376,11 @@ def test_active_selection_and_diagnostics_are_main_tunnel_attributes() -> None:
     assert '"selected_server": data.get("selected_server")' in sensor
     assert '"diagnostics_state": data.get("diagnostics", {}).get("state", "idle")' in sensor
     assert 'TunnelManagerSensor(coordinator, entry, "selected")' not in sensor
-    assert 'TunnelManagerSensor(coordinator, entry, "diagnostics")' not in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "diagnostics")' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "journal")' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "active_latency")' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "server_latency", index=index)' in sensor
+    assert 'TunnelManagerSensor(coordinator, entry, "server_quality", index=index)' in sensor
 
 def test_diagnostics_expose_safe_rolling_quality_and_incident_history() -> None:
     diagnostics = (INTEGRATION / "diagnostics.py").read_text(encoding="utf-8")
