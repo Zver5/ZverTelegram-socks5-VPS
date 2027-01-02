@@ -25,6 +25,7 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 
 - [Features](#features)
 - [Architecture and operation](#architecture-and-operation)
+- [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Configuration](#configuration)
@@ -58,19 +59,26 @@ It checks the complete route to `api.telegram.org` — SSH, SOCKS5, TLS, and HTT
 
 ## Architecture and operation
 
-### User traffic
+![ZverTelegram SOCKS5 VPS overview: traffic path, health checks and failover, and main operating stages](docs/images/architecture-overview.svg)
 
-![User traffic path through the SSH SOCKS5 tunnel](docs/images/traffic-path.svg)
+### User traffic
 
 A client connects to the local SOCKS5 endpoint. The Home Assistant SSH client forwards the connection to the active VPS, and the VPS opens the TCP connection to Telegram API. Use `socks5h://` where supported to resolve the destination hostname remotely.
 
 ### Health checks and failover
 
-![VPS health-check and failover flow](docs/images/failover-flow.svg)
-
 The active VPS is checked through the persistent SOCKS5 tunnel. Each backup VPS is checked through a temporary tunnel that is closed after the probe and never changes the endpoint used by applications.
 
 See the [technical architecture guide](docs/architecture.md) for component responsibilities, process lifecycle, failover/failback, SSH host-key handling, and current design limitations.
+
+## How it works
+
+1. **Setup:** configure the primary and backup VPS servers, SSH key, and priority order.
+2. **Monitoring:** the integration checks SSH, the local SOCKS5 tunnel, and Telegram API reachability through each VPS.
+3. **Protection:** before changing the persistent tunnel, it verifies the identity of the managed SSH process and validates that the operation is safe.
+4. **Recovery:** after two consecutive failed checks, it selects an available backup, performs a safe switch, and verifies that connectivity has recovered.
+
+The local SOCKS5 endpoint remains unchanged, so clients do not need a new address when the active VPS changes.
 
 ## Requirements
 
