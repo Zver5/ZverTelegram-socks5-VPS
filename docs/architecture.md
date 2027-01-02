@@ -60,7 +60,7 @@ SSH шифрует участок Home Assistant ↔ VPS. HTTPS/TLS защища
 | `host_keys.py` | Сканирование SSH host keys, fingerprint и безопасная атомарная замена dedicated known_hosts |
 | `probe.py` | SOCKS5 handshake и HTTPS probe; сетевой probe запускается через executor Home Assistant |
 | `hosts.py` | Единая нормализация DNS, IDNA, IPv4 и IPv6 для entity IDs и SSH aliases |
-| `sensor.py` | Состояние туннеля, активный/выбранный VPS, ошибки и per-VPS telemetry |
+| `sensor.py` | Один агрегированный сенсор туннеля и по одному сенсору на VPS; подробные показатели публикуются атрибутами |
 | `button.py` | Ручная диагностика, перезапуск, подтверждение изменившегося host key |
 | `select.py` | Ручной выбор VPS или автоматический режим |
 | `diagnostics.py` | Redacted support report |
@@ -88,15 +88,15 @@ SSH шифрует участок Home Assistant ↔ VPS. HTTPS/TLS защища
 ## 5. Сущности Home Assistant
 
 Интеграция создаёт один device с:
-- общими сенсорами состояния, активного VPS, выбранного режима, переключения, Telegram probe и последней ошибки;
-- отдельным сенсором для каждого настроенного VPS;
+- одним агрегированным сенсором туннеля: состояние, активный/выбранный VPS, Telegram API, переключение, диагностика, ошибки и последнее событие доступны через атрибуты;
+- отдельным сенсором для каждого настроенного VPS: доступность, состояние и rolling telemetry доступны через атрибуты;
 - кнопками запуска диагностики и перезапуска туннеля;
 - временной кнопкой подтверждения host key при наличии pending update;
 - select для режима Auto или конкретного VPS.
 
 Per-VPS sensor unique ID и кнопки подтверждения host key строятся из нормализованного hostname, а не позиции в списке. Старые index-based confirmation button IDs удаляются при загрузке платформы; активные кнопки создаются заново только для host keys, ожидающих подтверждения. Это исключает привязку подтверждения к другому VPS после перестановки списка.
 
-Для каждого VPS хранятся последние 20 результатов Telegram probe в отдельном bounded Store. На их основе рассчитываются sample count, success ratio, медианное время успешного Telegram response и jitter. При наличии минимум трёх samples рассчитывается quality score. Числовые сенсоры активного и каждого VPS публикуют только успешное время ответа Telegram в миллисекундах; неудачный timeout не отображается как latency. Home Assistant Recorder получает обычные numeric measurement sensors и строит статистику самостоятельно.
+Для каждого VPS хранятся последние 20 результатов Telegram probe в отдельном bounded Store. На их основе рассчитываются sample count, success ratio, медианное время успешного Telegram response и jitter. При наличии минимум трёх samples рассчитывается quality score. Эти значения публикуются как атрибуты VPS-сенсора; отдельные числовые latency/quality сущности не создаются. Это сокращает число сущностей, но убирает независимые Recorder statistics и стандартные графики для этих метрик.
 
 ## 6. Журнал и события Home Assistant
 
