@@ -119,6 +119,48 @@
           },
           "recent_switches": {
             "name": "Последние переключения VPS"
+          },
+          "telegram_available": {
+            "name": "Telegram API доступен"
+          },
+          "telegram_state": {
+            "name": "Состояние Telegram API"
+          },
+          "selected_server": {
+            "name": "Выбранный VPS"
+          },
+          "selection_mode": {
+            "name": "Режим выбора VPS"
+          },
+          "switch_state": {
+            "name": "Состояние переключения VPS"
+          },
+          "switch_target": {
+            "name": "Целевой VPS"
+          },
+          "switch_detail": {
+            "name": "Подробности переключения"
+          },
+          "diagnostics_state": {
+            "name": "Состояние диагностики"
+          },
+          "diagnostics_summary": {
+            "name": "Результат диагностики"
+          },
+          "diagnostics_completed": {
+            "name": "Проверено VPS"
+          },
+          "diagnostics_total": {
+            "name": "Всего VPS"
+          },
+          "journal_last_event": {
+            "name": "Последнее событие"
+          },
+          "journal_event_count": {
+            "name": "Количество событий журнала"
+          },
+          "open_incident_count": {
+            "name": "Открытые инциденты"
           }
         },
         "state": {
@@ -225,6 +267,24 @@
           },
           "start_retry_in_seconds": {
             "name": "Ожидание до следующей автоматической попытки (с)"
+          },
+          "telegram_latency_ms": {
+            "name": "Задержка Telegram (мс)"
+          },
+          "quality_score": {
+            "name": "Оценка качества (%)"
+          },
+          "median_latency_ms": {
+            "name": "Медианная задержка (мс)"
+          },
+          "latency_jitter_ms": {
+            "name": "Разброс задержки (мс)"
+          },
+          "sample_count": {
+            "name": "Количество измерений"
+          },
+          "success_ratio": {
+            "name": "Доля успешных проверок"
           }
         },
         "state": {
